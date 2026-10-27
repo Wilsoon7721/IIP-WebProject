@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: daily
+    versioning-strategy: increase
+    allow:
+      - dependency-name: "@wilsoon/*"
+    groups:
+      wilsoon:
+        patterns: ["@wilsoon/*"]
+    cooldown:
+      exclude:
+        - "@wilsoon/*"
+    commit-message:
+      prefix: "chore"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore"
