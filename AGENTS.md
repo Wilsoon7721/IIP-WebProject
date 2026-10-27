@@ -45,7 +45,7 @@ Linting and formatting come from `@wilsoon/eslint-config`, which provides the `w
 
 ### JSDoc and Comments
 
-Comments in `src/` are limited to 2 lines. This is enforced by the `project/max-comment-lines` rule in `eslint/max-comment-lines.mjs`. It counts lines with text, so the `/**` and `*/` delimiters are free, and consecutive `//` lines count as one comment. Test files (`*.test.*`, `*.spec.*`, `__tests__/`) and ESLint/TypeScript directives are exempt.
+Comments in `src/` are limited to 2 lines. This is enforced by the `project/max-comment-lines` rule in `eslint/max-comment-lines.mjs`. It counts lines with text, so the `/**` and `*/` delimiters are free, and `//` comments on consecutive lines count as one comment, regardless of indentation. Test files (`*.test.*`, `*.spec.*`, `__tests__/`) are exempt, as are ESLint and TypeScript directives (including `/// <reference />`).
 
 To avoid triggering this, keep things short. A one-line summary is often enough. When it's not, try to make the code more self-explanatory.
 

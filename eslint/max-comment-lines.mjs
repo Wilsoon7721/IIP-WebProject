@@ -1,5 +1,8 @@
-// Tool comments that must keep their exact form, whatever their length.
-const DIRECTIVE = /^\s*(eslint|global|@ts-)/;
+// Directives are exempt. Bare `eslint`, `global` and `exported` only count in block comments, as in ESLint itself.
+const TS_DIRECTIVE = /^\s*@ts-(ignore|expect-error|nocheck|check)\b/;
+const LINE_DIRECTIVE = /^(\s*eslint-(disable(-next-line|-line)?|enable)(\s|$)|\/\s*<reference\s)/;
+const BLOCK_DIRECTIVE = /^\s*(eslint(-disable(-next-line|-line)?|-enable|-env)?|globals?|exported)(\s|$)/;
+const isDirective = (comment) => TS_DIRECTIVE.test(comment.value) || (comment.type === 'Line' ? LINE_DIRECTIVE : BLOCK_DIRECTIVE).test(comment.value);
 const contentLines = (text) =>
   text
     .split('\n')
@@ -44,7 +47,7 @@ export default {
         let run = [];
 
         for (const comment of sourceCode.getAllComments()) {
-          if (DIRECTIVE.test(comment.value)) continue;
+          if (isDirective(comment)) continue;
 
           if (comment.type === 'Block') {
             check([comment]);
@@ -53,11 +56,8 @@ export default {
 
           const prev = run.at(-1);
 
-          if (
-            prev
-            && (prev.loc.end.line + 1 !== comment.loc.start.line
-              || prev.loc.start.column !== comment.loc.start.column)
-          ) {
+          // Line comments on consecutive lines read as one comment, whatever their indentation.
+          if (prev && prev.loc.end.line + 1 !== comment.loc.start.line) {
             check(run);
             run = [];
           }
