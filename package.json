@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "wlint"
+    "lint": "wlint",
+    "typecheck": "tsc --noEmit",
+    "prepare": "husky"
   },
   "dependencies": {
     "next": "16.4.3",
@@ -17,9 +19,15 @@
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
-    "@wilsoon/eslint-config": "^0.4.2",
+    "@wilsoon/env": "^0.4.0",
+    "@wilsoon/eslint-config": "^0.4.3",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.0",
     "tailwindcss": "^4",
     "typescript": "^6.0.3"
+  },
+  "lint-staged": {
+    "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}": "wlint"
   },
   "allowScripts": {
     "@wilsoon/eslint-config@*": true,
