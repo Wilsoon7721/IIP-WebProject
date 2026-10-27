@@ -43,6 +43,14 @@ Linting and formatting come from `@wilsoon/eslint-config`, which provides the `w
 - Style is enforced by dprint (`dprint.json`): single quotes, semicolons, no trailing commas, 2-space indent, and LF line endings.
 - Add rule overrides in `eslint.config.mjs`, after the spread config.
 
+### JSDoc and Comments
+
+Comments in `src/` are limited to 2 lines. This is enforced by the `project/max-comment-lines` rule in `eslint/max-comment-lines.mjs`. It counts lines with text, so the `/**` and `*/` delimiters are free, and `//` comments on consecutive lines count as one comment, regardless of indentation. Test files (`*.test.*`, `*.spec.*`, `__tests__/`) are exempt, as are ESLint and TypeScript directives (including `/// <reference />`).
+
+To avoid triggering this, keep things short. A one-line summary is often enough. When it's not, try to make the code more self-explanatory.
+
+When this rule fails, shorten or remove the comment. Don't split it into several comments, and don't disable the rule.
+
 ## Environment variables
 
 It should be pretty standard already, never commit `.env` or `.env.*` files (they are gitignored), and never print, log, or echo secret values.
