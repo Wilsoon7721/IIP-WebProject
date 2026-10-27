@@ -5,12 +5,16 @@ updates:
     schedule:
       interval: daily
     versioning-strategy: increase
-    allow:
-      - dependency-name: "@wilsoon/*"
     groups:
       wilsoon:
         patterns: ["@wilsoon/*"]
+      # Major updates stay as individual PRs, since they're the ones likely to need code changes.
+      minor-and-patch:
+        patterns: ["*"]
+        exclude-patterns: ["@wilsoon/*"]
+        update-types: ["minor", "patch"]
     cooldown:
+      default-days: 3
       exclude:
         - "@wilsoon/*"
     commit-message:

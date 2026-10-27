@@ -1,0 +1,6 @@
+# gitleaks is optional locally; CI's Secret scan job catches anything this misses.
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --no-banner --verbose
+fi
+
+npx lint-staged
