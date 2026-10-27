@@ -1,0 +1,10 @@
+# User & Role Management + Encryption
+/src/app/admin/page.js        @Wilsoon7721
+/src/app/admin/users/         @Wilsoon7721
+/src/app/admin/roles/         @Wilsoon7721
+/src/app/admin/permissions/   @Wilsoon7721
+/src/app/api/users/           @Wilsoon7721
+/src/app/api/roles/           @Wilsoon7721
+/src/app/api/permissions/     @Wilsoon7721
+/src/lib/permissions.js       @Wilsoon7721
+/src/lib/crypto.js            @Wilsoon7721
