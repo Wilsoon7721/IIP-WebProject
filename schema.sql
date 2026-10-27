@@ -13,15 +13,15 @@ CREATE TABLE auth.roles (
 
 CREATE TABLE auth.permissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    action_name VARCHAR(100) UNIQUE NOT NULL, 
+    action_name VARCHAR(100) UNIQUE NOT NULL,
     description TEXT
 );
 
 CREATE TABLE auth.users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(255) NOT NULL,
-    email_blind_index VARCHAR(255) UNIQUE NOT NULL, 
-    email_ciphertext TEXT NOT NULL, 
+    email_blind_index VARCHAR(255) UNIQUE NOT NULL,
+    email_ciphertext TEXT NOT NULL,
     email_encrypted_dek VARCHAR(255) NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     is_active BOOLEAN DEFAULT TRUE,
@@ -52,21 +52,24 @@ CREATE TABLE auth.user_permissions (
 CREATE TABLE observatory.audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
-    action VARCHAR(100) NOT NULL,
-    resource_table VARCHAR(50) NOT NULL,
-    resource_id UUID NOT NULL,
-    diff JSONB -- Stores { "old_price": 50, "new_price": 55 }
+    user_id UUID REFERENCES auth.users(id) ON DELETE
+    SET NULL,
+        action VARCHAR(100) NOT NULL,
+        resource_table VARCHAR(50) NOT NULL,
+        resource_id UUID NOT NULL,
+        diff JSONB -- Stores { "old_price": 50, "new_price": 55 }
 );
 
 CREATE TABLE observatory.clickstream_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     session_id VARCHAR(255) NOT NULL,
-    user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
-    event_type VARCHAR(50) NOT NULL, -- like a BUTTON_CLICK or PAGE_VIEW
-    target_element VARCHAR(100),
-    metadata JSONB
+    user_id UUID REFERENCES auth.users(id) ON DELETE
+    SET NULL,
+        event_type VARCHAR(50) NOT NULL,
+        -- like a BUTTON_CLICK or PAGE_VIEW
+        target_element VARCHAR(100),
+        metadata JSONB
 );
 
 --- Exception Reports
@@ -100,7 +103,8 @@ CREATE TABLE reports.supplier_confirmations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     po_id UUID REFERENCES reports.purchase_orders(id) ON DELETE CASCADE,
     sc_reference VARCHAR(100) NOT NULL,
-    encrypted_raw_payload TEXT, -- encrypted raw data like JSON?
+    encrypted_raw_payload TEXT,
+    -- encrypted raw data like JSON?
     encrypted_dek VARCHAR(255),
     received_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -119,8 +123,10 @@ CREATE TABLE reports.sc_line_items (
 CREATE TABLE reports.exceptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     po_id UUID REFERENCES reports.purchase_orders(id) ON DELETE CASCADE,
-    po_line_item_id UUID REFERENCES reports.po_line_items(id) ON DELETE CASCADE, -- Can be NULL if it's an EXTRA_ITEM
-    sc_line_item_id UUID REFERENCES reports.sc_line_items(id) ON DELETE CASCADE, -- Can be NULL if it's a MISSING_ITEM
+    po_line_item_id UUID REFERENCES reports.po_line_items(id) ON DELETE CASCADE,
+    -- Can be NULL if it's an EXTRA_ITEM
+    sc_line_item_id UUID REFERENCES reports.sc_line_items(id) ON DELETE CASCADE,
+    -- Can be NULL if it's a MISSING_ITEM
     error_type reports.exception_type NOT NULL,
     severity reports.exception_severity NOT NULL,
     status reports.exception_status DEFAULT 'PENDING',
@@ -134,10 +140,8 @@ CREATE TABLE reports.exceptions (
 -- User & Role Management
 CREATE INDEX idx_user_roles_user_id ON auth.user_roles(user_id);
 CREATE INDEX idx_user_roles_role_id ON auth.user_roles(role_id);
-
 CREATE INDEX idx_role_permissions_role_id ON auth.role_permissions(role_id);
 CREATE INDEX idx_role_permissions_permission_id ON auth.role_permissions(permission_id);
-
 CREATE INDEX idx_user_permissions_user_id ON auth.user_permissions(user_id);
 CREATE INDEX idx_user_permissions_permission_id ON auth.user_permissions(permission_id);
 
@@ -145,7 +149,6 @@ CREATE INDEX idx_user_permissions_permission_id ON auth.user_permissions(permiss
 CREATE INDEX idx_audit_logs_timestamp ON observatory.audit_logs(timestamp DESC);
 CREATE INDEX idx_audit_logs_resource ON observatory.audit_logs(resource_table, resource_id);
 CREATE INDEX idx_audit_logs_user_id ON observatory.audit_logs(user_id);
-
 CREATE INDEX idx_clickstream_session ON observatory.clickstream_events(session_id);
 CREATE INDEX idx_clickstream_timestamp ON observatory.clickstream_events(timestamp DESC);
 
@@ -153,8 +156,6 @@ CREATE INDEX idx_clickstream_timestamp ON observatory.clickstream_events(timesta
 CREATE INDEX idx_po_line_items_po_id ON reports.po_line_items(po_id);
 CREATE INDEX idx_supplier_confirmations_po_id ON reports.supplier_confirmations(po_id);
 CREATE INDEX idx_sc_line_items_sc_id ON reports.sc_line_items(sc_id);
-
 CREATE INDEX idx_po_line_items_product_code ON reports.po_line_items(product_code);
 CREATE INDEX idx_sc_line_items_product_code ON reports.sc_line_items(product_code);
-
 CREATE INDEX idx_exceptions_po_status ON reports.exceptions(po_id, status);
