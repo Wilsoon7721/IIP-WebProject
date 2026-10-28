@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-background: #f6f7f8;
+  --color-background: #ffffff;
   --color-foreground: #1f2328;
   --color-brand-50: #effaf8;
   --color-brand-100: #d7f2ed;
