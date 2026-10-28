@@ -1,5 +1,6 @@
 'use client';
 
+import { closeFlow, currentFlowId, openFlow, settleFlow } from '@/components/Clickstream';
 import { grants } from '@/lib/permission-nodes';
 import { Check, CircleAlert, CircleX, LoaderCircle, MousePointer2, MousePointer2Off, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -44,8 +45,7 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
   );
   const selectedNodes = permissions.filter((permission) => selected.includes(permission.id));
   const coveredBy = (permission) =>
-    selectedNodes.filter((parent) => parent.id !== permission.id && parent.action_name.endsWith('*') && grants(parent.action_name, permission.action_name)).sort((a, b) => b.action_name.length - a.action_name.length)[0]
-      ?.action_name;
+    selectedNodes.filter((parent) => parent.id !== permission.id && parent.action_name.endsWith('*') && grants(parent.action_name, permission.action_name)).sort((a, b) => b.action_name.length - a.action_name.length)[0]?.action_name;
   const toggle = (permission, checked) => {
     if (!checked) return onChange(selected.filter((id) => id !== permission.id));
 
@@ -77,7 +77,12 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
           tone='secondary'
           className='shrink-0'
           disabled={editable.length === 0}
-          onClick={() => onChange(selected.length > 1 ? selected.filter((id) => !editable.some((permission) => permission.id === id)) : [...new Set([...selected, ...editable.map((permission) => permission.id)])])}>
+          onClick={() =>
+            onChange(
+              selected.length > 1
+                ? selected.filter((id) => !editable.some((permission) => permission.id === id))
+                : [...new Set([...selected, ...editable.map((permission) => permission.id)])]
+            )}>
           {selected.length > 1 ? <MousePointer2Off className='size-4' /> : <MousePointer2 className='size-4' />}
           {selected.length > 1 ? 'Unselect all' : 'Select all'}
         </Button>
@@ -106,7 +111,7 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
             <summary className='flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-neutral-800 hover:bg-neutral-50'>
               <span className='capitalize'>{area}</span>
               <span className='text-xs font-medium text-neutral-500'>
-                {selectedCount} of {items.length} granted
+                {selectedCount} / {items.length} permissions granted
               </span>
             </summary>
             <ul className='divide-y divide-neutral-100 border-t border-neutral-200'>
@@ -119,6 +124,7 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
                     <label className={`flex min-h-11 items-start gap-3 px-3 py-2.5 text-sm ${locked ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-neutral-50'}`}>
                       <input
                         type='checkbox'
+                        data-track={permission.action_name}
                         checked={Boolean(parent) || selected.includes(permission.id)}
                         disabled={locked}
                         onChange={(event) => toggle(permission, event.target.checked)}
@@ -128,7 +134,7 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
                         {permission.description && <span className='block text-xs text-neutral-500'>{permission.description}</span>}
                         {parent && (
                           <span className='mt-1 block text-xs text-neutral-600'>
-                            This permission cannot be changed as <strong className='font-semibold text-neutral-800'>{parent}</strong> is checked.
+                            This permission cannot be changed as <code className='font-mono font-semibold text-neutral-800'>{parent}</code> is checked.
                           </span>
                         )}
                         {source && <span className='mt-1 inline-block rounded-md bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600'>Also from {source}</span>}
@@ -141,7 +147,7 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
             {items.length > 10 && (
               <div className='flex items-center justify-between border-t border-neutral-200 px-3 py-2 text-xs text-neutral-500'>
                 <span>
-                  {page * 10 + 1}–{Math.min(items.length, page * 10 + 10)} of {items.length}
+                  {page * 10 + 1} - {Math.min(items.length, page * 10 + 10)} of {items.length}
                 </span>
                 <span className='flex gap-1'>
                   <Button tone='ghost' className='px-2.5 py-1.5' disabled={page === 0} onClick={() => setPages((current) => ({ ...current, [area]: page - 1 }))}>
@@ -160,7 +166,6 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
   );
 };
 
-/** One column of a wide dialog; it scrolls on its own from `lg` up, with its lock notices on one line underneath. */
 export const DialogColumn = ({ notices = [], children }) => {
   const notice = notices.filter(Boolean).join(' ');
   return (
@@ -185,7 +190,9 @@ export const useSubmit = (onDone) => {
   const submit = async (url, method, body, { closeAfter = 0 } = {}) => {
     setStatus('saving');
     setError(null);
-    const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).catch(() => null);
+    const flowId = currentFlowId();
+    const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(flowId && { 'x-flow-id': flowId }) }, body: body && JSON.stringify(body) }).catch(() => null);
+    settleFlow(response?.ok ? 'succeeded' : 'failed');
     if (!response?.ok) {
       setStatus('error');
       return setError((await response?.json().catch(() => null))?.error ?? 'Something went wrong. Please try again.');
@@ -217,14 +224,21 @@ export const useSubmit = (onDone) => {
   };
 };
 
-/** A native `<dialog>` modal; `wide` is a full-screen sheet on phones and a large multi-column panel from `lg` up. */
-const Dialog = ({ open, onClose, title, wide = false, children }) => {
+/** A native `<dialog>` modal, open for the length of a client `flow`; `wide` is a full-screen sheet on phones and a multi-column panel from `lg` up */
+const Dialog = ({ open, onClose, title, flow, wide = false, children }) => {
   const ref = useRef(null);
 
   useEffect(() => {
     if (open && !ref.current.open) ref.current.showModal();
     if (!open && ref.current.open) ref.current.close();
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !flow) return;
+
+    const id = openFlow(flow);
+    return () => closeFlow(id);
+  }, [open, flow]);
 
   return (
     <dialog
@@ -273,9 +287,9 @@ export const DialogActions = ({ status = 'idle', error, children }) => {
   );
 };
 
-export const ConfirmDialog = ({ open, onClose, title, children, confirmLabel, onConfirm, pending, status, error }) => {
+export const ConfirmDialog = ({ open, onClose, title, flow, children, confirmLabel, onConfirm, pending, status, error }) => {
   return (
-    <Dialog open={open} onClose={onClose} title={title}>
+    <Dialog open={open} onClose={onClose} title={title} flow={flow}>
       <div className='px-5 py-4 text-sm text-neutral-600'>{children}</div>
       <DialogActions status={status} error={error}>
         <Button tone='secondary' onClick={onClose}>

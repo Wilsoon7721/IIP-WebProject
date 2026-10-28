@@ -1,3 +1,4 @@
+import Clickstream from '@/components/Clickstream';
 import Sidebar from '@/components/Sidebar';
 import { getCurrentUser } from '@/lib/auth';
 import { Poppins } from 'next/font/google';
@@ -21,6 +22,9 @@ const RootLayout = ({ children }) => {
   return (
     <html lang='en' className={`${poppins.variable} h-full antialiased`}>
       <body className={`${poppins.className} group/body min-h-full flex flex-col`}>
+        <Suspense>
+          <Clickstream />
+        </Suspense>
         <div className='contents group-has-[[data-standalone]]/body:hidden'>
           <Suspense fallback={<Sidebar pending />}>
             <SessionSidebar />
