@@ -180,8 +180,10 @@ const UserCard = ({ user, pending, onNavigate }) => {
           onClick={async () => {
             setSigningOut(true);
             await flush();
-            await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
-            window.location.assign('/login');
+            const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
+            if (!response?.ok) return setSigningOut(false);
+
+            window.location.href = '/login';
           }}
           data-track='sidebar.sign-out'
           aria-label='Sign out'
