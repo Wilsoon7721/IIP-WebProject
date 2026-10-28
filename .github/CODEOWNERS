@@ -1,12 +1,20 @@
 # User & Role Management + Encryption
-/src/app/admin/page.js        @Wilsoon7721
-/src/app/admin/users/         @Wilsoon7721
-/src/app/admin/roles/         @Wilsoon7721
-/src/app/admin/permissions/   @Wilsoon7721
-/src/app/api/users/           @Wilsoon7721
-/src/app/api/roles/           @Wilsoon7721
-/src/app/api/permissions/     @Wilsoon7721
-/src/lib/permissions.js       @Wilsoon7721
-/src/lib/permission-nodes.js  @Wilsoon7721
-/src/instrumentation.js       @Wilsoon7721
-/src/lib/crypto.js            @Wilsoon7721
+/src/app/admin/page.js           @Wilsoon7721
+/src/app/admin/users/            @Wilsoon7721
+/src/app/admin/roles/            @Wilsoon7721
+/src/app/admin/permissions/      @Wilsoon7721
+/src/app/api/users/              @Wilsoon7721
+/src/app/api/roles/              @Wilsoon7721
+/src/app/api/permissions/        @Wilsoon7721
+/src/lib/permissions.js          @Wilsoon7721
+/src/lib/permission-nodes.js     @Wilsoon7721
+/src/instrumentation.js          @Wilsoon7721
+/src/lib/crypto.js               @Wilsoon7721
+
+# Audit Logs + Clickstream
+/src/app/admin/audit-logs/       @Wilsoon7721
+/src/app/admin/clickstream/      @Wilsoon7721
+/src/app/api/clickstream/        @Wilsoon7721
+/src/lib/audit.js                @Wilsoon7721
+/src/components/Clickstream.jsx  @Wilsoon7721
+/src/components/Observatory.jsx  @Wilsoon7721
