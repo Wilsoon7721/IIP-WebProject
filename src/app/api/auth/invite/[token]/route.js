@@ -1,3 +1,4 @@
+import { endFlow, logAudit } from '@/lib/audit';
 import { createSession, hashPassword, hashToken, PASSWORD_MAX_LENGTH } from '@/lib/auth';
 import { decrypt } from '@/lib/crypto';
 import { neon } from '@neondatabase/serverless';
@@ -42,14 +43,25 @@ export async function POST(request, { params }) {
     WITH i AS (
       UPDATE auth.user_invites SET used_at = now()
       WHERE token_hash = ${hashToken(token)} AND used_at IS NULL AND expires_at > now()
-      RETURNING user_id
+      RETURNING user_id, flow_id
     )
     UPDATE auth.users u SET name = ${name}, password_hash = ${await hashPassword(password)}
     FROM i WHERE u.id = i.user_id AND COALESCE(u.password_hash, '') = '' AND u.is_active
-    RETURNING u.id
+    RETURNING u.id, i.flow_id
   `;
-  if (!user) return expired();
+  if (!user) {
+    const [invite] = await sql`SELECT user_id, flow_id FROM auth.user_invites WHERE token_hash = ${hashToken(token)} AND flow_id IS NOT NULL`;
+    if (invite) await logAudit(sql, { flowId: invite.flow_id, action: 'INVITE_ACCEPT_FAILED', outcome: 'failure', resource: { table: 'auth.users', id: invite.user_id } });
 
-  await createSession(user.id);
+    return expired();
+  }
+
+  if (user.flow_id)
+    await sql.transaction([
+      logAudit(sql, { flowId: user.flow_id, action: 'INVITE_ACCEPTED', userId: user.id, resource: { table: 'auth.users', id: user.id }, diff: { name: { redacted: true } } }),
+      endFlow(sql, user.flow_id, 'succeeded')
+    ]);
+
+  await createSession(user.id, { parentFlowId: user.flow_id });
   return Response.json({ ok: true });
 }

@@ -12,14 +12,14 @@ export const POST = async (request) => {
   }
 
   const user = await getUser();
-  if (!hasPermission(user, 'users.create')) return deny(user);
-  if (permissionIds.length && !hasPermission(user, 'users.edit.permissions')) return deny(user);
+  if (!hasPermission(user, 'users.create')) return deny(user, { type: 'users.invite', permission: 'users.create' });
+  if (permissionIds.length && !hasPermission(user, 'users.edit.permissions')) return deny(user, { type: 'users.invite', permission: 'users.edit.permissions' });
 
-  const refusal = await checkGrants(user, roleIds, permissionIds);
+  const refusal = await checkGrants(user, roleIds, permissionIds, 'users.invite');
   if (refusal) return refusal;
 
   try {
-    const result = await createInvitedUser({ ...body, roleIds, permissionIds, invitedBy: user.id, baseUrl: process.env.APP_URL || new URL(request.url).origin });
+    const result = await createInvitedUser({ ...body, roleIds, permissionIds, invitedBy: user.id, parentFlowId: user.parent_flow_id, baseUrl: process.env.APP_URL || new URL(request.url).origin });
     return Response.json(result, { status: 201 });
   } catch (error) {
     if (error.status) return Response.json({ error: error.message }, { status: error.status });
