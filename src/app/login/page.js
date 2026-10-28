@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { CircleAlert, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 
-const inputClass = 'block w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-900 shadow-xs placeholder:text-neutral-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/20 focus:outline-none';
+const inputClass = 'block w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/20 focus:outline-none';
 
 // Allows same-site only
 const safeNext = (value) => (value?.startsWith('/') && !value.startsWith('//') && !value.startsWith('/\\') ? value : '/');
@@ -55,12 +55,16 @@ const LoginPage = () => {
         </AnimatePresence>
 
         <div>
-          <label htmlFor='email' className='mb-1.5 block text-sm font-medium text-neutral-700'>Email</label>
+          <label htmlFor='email' className='mb-1.5 block text-sm font-medium text-neutral-700'>
+            Email
+          </label>
           <input id='email' name='email' type='email' autoComplete='username' placeholder='name@ovol.com' required autoFocus className={inputClass} />
         </div>
 
         <div>
-          <label htmlFor='password' className='mb-1.5 block text-sm font-medium text-neutral-700'>Password</label>
+          <label htmlFor='password' className='mb-1.5 block text-sm font-medium text-neutral-700'>
+            Password
+          </label>
           <div className='relative'>
             <input id='password' name='password' type={showPassword ? 'text' : 'password'} autoComplete='current-password' required className={`${inputClass} pr-10`} />
             <button
@@ -76,9 +80,9 @@ const LoginPage = () => {
         <button
           type='submit'
           disabled={pending}
-          className='flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-700 focus-visible:ring-3 focus-visible:ring-brand-500/30 focus-visible:outline-none disabled:cursor-wait disabled:opacity-70'>
+          className='flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-700 focus-visible:ring-3 focus-visible:ring-brand-500/30 focus-visible:outline-none disabled:cursor-wait disabled:opacity-70'>
           {pending && <Loader2 className='size-4 animate-spin' />}
-          {pending ? 'Signing in…' : 'Sign in'}
+          {pending ? 'Signing in...' : 'Sign in'}
         </button>
       </form>
 

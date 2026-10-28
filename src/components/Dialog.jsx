@@ -1,10 +1,10 @@
 'use client';
 
-import { X } from 'lucide-react';
+import { Check, CircleAlert, CircleX, LoaderCircle, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
-export const INPUT = 'block w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 disabled:bg-neutral-50 disabled:text-neutral-500';
+export const INPUT = 'block w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 disabled:bg-neutral-50 disabled:text-neutral-500';
 
 export const Button = ({ tone = 'primary', className = '', ...props }) => {
   const tones = {
@@ -31,52 +31,166 @@ export const Field = ({ label, hint, children }) => {
   );
 };
 
-// Checkbox list of `{ id, label }` items. `isLocked` items can't be toggled.
-export const Checklist = ({ items, selected, onChange, isLocked, empty }) => {
-  if (items.length === 0) return <p className='text-sm text-neutral-400'>{empty}</p>;
+/** Permissions grouped by their first segment, with one search box and 10 per page in each group; `alsoFrom` only tags. */
+export const PermissionPicker = ({ permissions, selected, onChange, isLocked, alsoFrom = () => null }) => {
+  const [query, setQuery] = useState('');
+  const [hideInherited, setHideInherited] = useState(false);
+  const anyInherited = permissions.some((permission) => alsoFrom(permission));
+  const [pages, setPages] = useState({});
+  const search = query.trim().toLowerCase();
+  const matches = permissions.filter((permission) => !(hideInherited && alsoFrom(permission) && !selected.includes(permission.id))).filter((permission) =>
+    !search || permission.action_name.toLowerCase().includes(search) || permission.description?.toLowerCase().includes(search)
+  );
+  const groups = Object.entries(
+    matches.reduce((byArea, permission) => {
+      const area = permission.action_name.includes('.') ? permission.action_name.split('.')[0] : 'global';
+      return { ...byArea, [area]: [...(byArea[area] ?? []), permission] };
+    }, {})
+  );
 
   return (
-    <div className='max-h-56 divide-y divide-neutral-100 overflow-y-auto rounded-lg border border-neutral-200'>
-      {items.map((item) => {
-        const locked = isLocked(item);
+    <div className='space-y-3'>
+      <input
+        type='search'
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setPages({});
+        }}
+        placeholder='Search permissions'
+        aria-label='Search permissions'
+        className={INPUT} />
+      {anyInherited && (
+        <label className='flex min-h-9 cursor-pointer items-center gap-2 text-sm text-neutral-700'>
+          <input
+            type='checkbox'
+            checked={hideInherited}
+            onChange={(event) => {
+              setHideInherited(event.target.checked);
+              setPages({});
+            }}
+            className='size-4 accent-brand-600' />
+          Hide permissions already granted by their roles
+        </label>
+      )}
+      {groups.length === 0 && (
+        <p className='py-4 text-center text-sm text-neutral-400'>{!permissions.length ? 'No permissions are registered yet.' : search ? 'No permissions match your search.' : 'Every permission is already granted by their roles.'}</p>
+      )}
+      {groups.map(([area, items]) => {
+        const page = Math.min(pages[area] ?? 0, Math.ceil(items.length / 10) - 1);
+        const selectedCount = items.filter((item) => selected.includes(item.id)).length;
         return (
-          <label key={item.id} className={`flex items-center gap-3 px-3 py-2 text-sm ${locked ? 'cursor-not-allowed text-neutral-400' : 'cursor-pointer text-neutral-700 hover:bg-neutral-50'}`}>
-            <input
-              type='checkbox'
-              checked={selected.includes(item.id)}
-              disabled={locked}
-              onChange={(event) => onChange(event.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))}
-              className='size-4 accent-brand-600' />
-            <span className='min-w-0 flex-1 truncate'>{item.label}</span>
-            {item.hint && <span className='shrink-0 text-xs text-neutral-400'>{item.hint}</span>}
-          </label>
+          <details key={area} open className='group rounded-lg border border-neutral-200'>
+            <summary className='flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-neutral-800 hover:bg-neutral-50'>
+              <span className='capitalize'>{area}</span>
+              <span className='text-xs font-medium text-neutral-500'>
+                {selectedCount} of {items.length} granted
+              </span>
+            </summary>
+            <ul className='divide-y divide-neutral-100 border-t border-neutral-200'>
+              {items.slice(page * 10, page * 10 + 10).map((permission) => {
+                const source = alsoFrom(permission);
+                const locked = isLocked(permission);
+                return (
+                  <li key={permission.id}>
+                    <label className={`flex min-h-11 items-start gap-3 px-3 py-2.5 text-sm ${locked ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-neutral-50'}`}>
+                      <input
+                        type='checkbox'
+                        checked={selected.includes(permission.id)}
+                        disabled={locked}
+                        onChange={(event) => onChange(event.target.checked ? [...selected, permission.id] : selected.filter((id) => id !== permission.id))}
+                        className='mt-0.5 size-4 shrink-0 accent-brand-600' />
+                      <span className='min-w-0 flex-1'>
+                        <code className={`block break-all font-mono text-[13px] ${locked ? 'text-neutral-400' : 'text-neutral-900'}`}>{permission.action_name}</code>
+                        {permission.description && <span className='block text-xs text-neutral-500'>{permission.description}</span>}
+                        {source && <span className='mt-1 inline-block rounded-md bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600'>Also from {source}</span>}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+            {items.length > 10 && (
+              <div className='flex items-center justify-between border-t border-neutral-200 px-3 py-2 text-xs text-neutral-500'>
+                <span>
+                  {page * 10 + 1}–{Math.min(items.length, page * 10 + 10)} of {items.length}
+                </span>
+                <span className='flex gap-1'>
+                  <Button tone='ghost' className='px-2.5 py-1.5' disabled={page === 0} onClick={() => setPages((current) => ({ ...current, [area]: page - 1 }))}>
+                    Previous
+                  </Button>
+                  <Button tone='ghost' className='px-2.5 py-1.5' disabled={(page + 1) * 10 >= items.length} onClick={() => setPages((current) => ({ ...current, [area]: page + 1 }))}>
+                    Next
+                  </Button>
+                </span>
+              </div>
+            )}
+          </details>
         );
       })}
     </div>
   );
 };
 
-/** Sends a JSON request, refreshing the page's server data and calling `onDone` with the response body on success */
-export const useSubmit = (onDone) => {
-  const router = useRouter();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState(null);
-
-  const submit = async (url, method, body) => {
-    setPending(true);
-    setError(null);
-    const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).catch(() => null);
-    setPending(false);
-    if (!response?.ok) return setError((await response?.json().catch(() => null))?.error ?? 'Something went wrong. Please try again.');
-
-    onDone(await response.json().catch(() => null));
-    router.refresh();
-  };
-
-  return { submit, pending, error, reset: () => setError(null) };
+/** One column of a wide dialog; it scrolls on its own from `lg` up, with its lock notices on one line underneath. */
+export const DialogColumn = ({ notices = [], children }) => {
+  const notice = notices.filter(Boolean).join(' ');
+  return (
+    <section className='flex flex-col lg:min-h-0'>
+      <div className='space-y-4 p-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto'>{children}</div>
+      {notice && (
+        <p title={notice} className='@container flex h-8 shrink-0 items-center gap-2 border-t border-amber-200 bg-amber-50 px-5 text-amber-900'>
+          <CircleAlert className='size-3.5 shrink-0 text-amber-600' />
+          <span className='min-w-0 truncate text-[clamp(0.6875rem,3.6cqi,0.8125rem)]'>{notice}</span>
+        </p>
+      )}
+    </section>
+  );
 };
 
-const Dialog = ({ open, onClose, title, children }) => {
+/** Sends a JSON request and refreshes server data; with `closeAfter` it shows "Saved" for that many ms before `onDone`. */
+export const useSubmit = (onDone) => {
+  const router = useRouter();
+  const [status, setStatus] = useState('idle');
+  const [error, setError] = useState(null);
+
+  const submit = async (url, method, body, { closeAfter = 0 } = {}) => {
+    setStatus('saving');
+    setError(null);
+    const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).catch(() => null);
+    if (!response?.ok) {
+      setStatus('error');
+      return setError((await response?.json().catch(() => null))?.error ?? 'Something went wrong. Please try again.');
+    }
+
+    const data = await response.json().catch(() => null);
+    router.refresh();
+    if (!closeAfter) {
+      setStatus('idle');
+      return onDone(data);
+    }
+
+    setStatus('saved');
+    setTimeout(() => {
+      setStatus('idle');
+      onDone(data);
+    }, closeAfter);
+  };
+
+  return {
+    submit,
+    status,
+    pending: status === 'saving' || status === 'saved',
+    error,
+    reset: () => {
+      setStatus('idle');
+      setError(null);
+    }
+  };
+};
+
+/** A native `<dialog>` modal; `wide` is a full-screen sheet on phones and a large multi-column panel from `lg` up. */
+const Dialog = ({ open, onClose, title, wide = false, children }) => {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -85,34 +199,63 @@ const Dialog = ({ open, onClose, title, children }) => {
   }, [open]);
 
   return (
-    <dialog ref={ref} onClose={onClose} className='m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl bg-white p-0 shadow-xl backdrop:bg-neutral-900/40'>
-      <div className='flex items-center justify-between border-b border-neutral-200 px-5 py-4'>
-        <h2 className='text-base font-semibold text-neutral-900'>{title}</h2>
-        <button type='button' onClick={onClose} aria-label='Close' className='cursor-pointer rounded-md p-1 text-neutral-500 hover:bg-neutral-100'>
-          <X className='size-4' />
-        </button>
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      className={`bg-white p-0 backdrop:bg-neutral-900/40 ${wide ? 'm-0 h-dvh max-h-none w-full max-w-none lg:m-auto lg:h-[min(56rem,90vh)] lg:w-[calc(100%-4rem)] lg:max-w-6xl lg:rounded-xl' : 'm-auto w-[calc(100%-2rem)] max-w-lg rounded-xl'}`}>
+      <div className={wide ? 'flex h-full flex-col' : undefined}>
+        <div className='flex shrink-0 items-center justify-between border-b border-neutral-200 px-5 py-4'>
+          <h2 className='text-base font-semibold text-neutral-900 lg:text-lg'>{title}</h2>
+          <button type='button' onClick={onClose} aria-label='Close' className='grid size-9 cursor-pointer place-items-center rounded-md text-neutral-500 hover:bg-neutral-100'>
+            <X className='size-5' />
+          </button>
+        </div>
+        {open && children}
       </div>
-      {open && children}
     </dialog>
   );
 };
 
-export const DialogActions = ({ error, children }) => {
+/** Sticky footer with the save status on the left and the buttons on the right. */
+export const DialogActions = ({ status = 'idle', error, children }) => {
   return (
-    <div className='border-t border-neutral-200 px-5 py-4'>
-      {error && <p role='alert' className='mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700'>{error}</p>}
-      <div className='flex justify-end gap-2'>{children}</div>
+    <div className='flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-neutral-200 bg-white px-5 py-4'>
+      <div role='status' aria-live='polite' className='flex min-w-0 flex-1 items-center gap-2 text-sm'>
+        {status === 'saving' && (
+          <>
+            <LoaderCircle className='size-4 shrink-0 animate-spin text-neutral-500' />
+            <span className='text-neutral-600'>Saving changes...</span>
+          </>
+        )}
+        {status === 'saved' && (
+          <>
+            <Check className='size-4 shrink-0 text-brand-600' />
+            <span className='font-medium text-brand-700'>Saved</span>
+          </>
+        )}
+        {error && (
+          <>
+            <CircleX className='size-4 shrink-0 text-red-600' />
+            <span className='text-red-700'>{error}</span>
+          </>
+        )}
+      </div>
+      <div className='ml-auto flex gap-2'>{children}</div>
     </div>
   );
 };
 
-export const ConfirmDialog = ({ open, onClose, title, children, confirmLabel, onConfirm, pending, error }) => {
+export const ConfirmDialog = ({ open, onClose, title, children, confirmLabel, onConfirm, pending, status, error }) => {
   return (
     <Dialog open={open} onClose={onClose} title={title}>
       <div className='px-5 py-4 text-sm text-neutral-600'>{children}</div>
-      <DialogActions error={error}>
-        <Button tone='secondary' onClick={onClose}>Cancel</Button>
-        <Button tone='danger' onClick={onConfirm} disabled={pending}>{pending ? 'Working…' : confirmLabel}</Button>
+      <DialogActions status={status} error={error}>
+        <Button tone='secondary' onClick={onClose}>
+          Cancel
+        </Button>
+        <Button tone='danger' onClick={onConfirm} disabled={pending}>
+          {pending ? 'Working...' : confirmLabel}
+        </Button>
       </DialogActions>
     </Dialog>
   );

@@ -1,20 +1,27 @@
 /** Renders rows as a table from `sm` up and as stacked cards on phones. */
 const DataTable = ({ columns, rows, rowKey, empty }) => {
-  if (rows.length === 0)
-    return <div className='rounded-xl border border-dashed border-neutral-300 bg-white px-6 py-12 text-center text-sm text-neutral-500'>{empty}</div>;
+  if (rows.length === 0) return <div className='rounded-xl border border-dashed border-neutral-300 bg-white px-6 py-12 text-center text-sm text-neutral-500'>{empty}</div>;
 
   return (
-    <div className='overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm'>
+    <div className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
       <table className='hidden w-full text-left text-sm sm:table'>
         <thead className='border-b border-neutral-200 bg-neutral-50 text-xs font-medium uppercase tracking-wider text-neutral-500'>
           <tr>
-            {columns.map((column) => <th key={column.label} scope='col' className={`px-4 py-3 font-medium ${column.className ?? ''}`}>{column.label}</th>)}
+            {columns.map((column) => (
+              <th key={column.label} scope='col' className={`px-4 py-3 font-medium ${column.className ?? ''}`}>
+                {column.label}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody className='divide-y divide-neutral-100'>
           {rows.map((row) => (
             <tr key={rowKey(row)} className='hover:bg-neutral-50'>
-              {columns.map((column) => <td key={column.label} className={`px-4 py-3 align-top text-neutral-700 ${column.className ?? ''}`}>{column.render(row)}</td>)}
+              {columns.map((column) => (
+                <td key={column.label} className={`px-4 py-3 align-top text-neutral-700 ${column.className ?? ''}`}>
+                  {column.render(row)}
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>
@@ -38,7 +45,7 @@ const DataTable = ({ columns, rows, rowKey, empty }) => {
 
 export const DataTableSkeleton = ({ rows = 5 }) => {
   return (
-    <div className='animate-pulse overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm'>
+    <div className='animate-pulse overflow-hidden rounded-xl border border-neutral-200 bg-white'>
       <div className='h-11 border-b border-neutral-200 bg-neutral-50' />
       {Array.from({ length: rows }, (_, index) => (
         <div key={index} className='flex items-center gap-4 border-b border-neutral-100 px-4 py-4 last:border-0'>
@@ -65,7 +72,11 @@ export const BadgeList = ({ items, empty = '—', highlightFirst = false }) => {
 
   return (
     <span className='inline-flex flex-wrap justify-end gap-1 sm:justify-start'>
-      {items.map((item, index) => <Badge key={item} tone={highlightFirst && index === 0 ? 'brand' : 'neutral'}>{item}</Badge>)}
+      {items.map((item, index) => (
+        <Badge key={item} tone={highlightFirst && index === 0 ? 'brand' : 'neutral'}>
+          {item}
+        </Badge>
+      ))}
     </span>
   );
 };

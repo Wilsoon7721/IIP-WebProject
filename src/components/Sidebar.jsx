@@ -38,7 +38,7 @@ const Navigation = ({ collapsed, onToggle, onNavigate }) => {
         return (
           <div key={label}>
             <button type='button' onClick={() => onToggle(label)} aria-expanded={open} className='flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-sm font-semibold text-neutral-800 hover:bg-neutral-100'>
-              <span className='grid size-7 shrink-0 place-items-center rounded-md bg-brand-600 text-white shadow-sm'>
+              <span className='grid size-7 shrink-0 place-items-center rounded-md bg-brand-600 text-white'>
                 <CategoryIcon className='size-4' />
               </span>
               <span className='flex-1 text-left'>{label}</span>
@@ -118,7 +118,13 @@ const UserCard = ({ user, pending, onNavigate }) => {
     <div className='border-t border-neutral-200 p-3'>
       <div className='flex items-center gap-3 rounded-lg p-2'>
         <span className='grid size-9 shrink-0 place-items-center rounded-sm bg-brand-600 text-sm font-semibold text-white'>
-          {user.name.trim().split(/\s+/).filter((_, index, parts) => index === 0 || index === parts.length - 1).map((part) => part[0]).join('').toUpperCase()}
+          {user.name
+            .trim()
+            .split(/\s+/)
+            .filter((_, index, parts) => index === 0 || index === parts.length - 1)
+            .map((part) => part[0])
+            .join('')
+            .toUpperCase()}
         </span>
         <div className='relative min-w-0 flex-1 leading-tight'>
           <p className='truncate text-sm font-semibold text-neutral-900'>{user.name}</p>
@@ -136,12 +142,8 @@ const UserCard = ({ user, pending, onNavigate }) => {
             }}
             aria-label={`Copy email address ${user.email}`}
             className='group/email relative block h-4 w-full cursor-pointer overflow-hidden text-left text-xs'>
-            <span className='block truncate text-neutral-500 transition-transform duration-200 group-hover/email:-translate-y-full group-focus-visible/email:-translate-y-full'>
-              {user.primary_role?.name ?? 'No role assigned'}
-            </span>
-            <span className='absolute inset-0 block translate-y-full truncate text-brand-700 transition-transform duration-200 group-hover/email:translate-y-0 group-focus-visible/email:translate-y-0'>
-              {user.email}
-            </span>
+            <span className='block truncate text-neutral-500 transition-transform duration-200 group-hover/email:-translate-y-full group-focus-visible/email:-translate-y-full'>{user.primary_role?.name ?? 'No role assigned'}</span>
+            <span className='absolute inset-0 block translate-y-full truncate text-brand-700 transition-transform duration-200 group-hover/email:translate-y-0 group-focus-visible/email:translate-y-0'>{user.email}</span>
           </button>
           <AnimatePresence>
             {copied && (
@@ -151,7 +153,7 @@ const UserCard = ({ user, pending, onNavigate }) => {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 4 }}
                 transition={{ duration: 0.15 }}
-                className='absolute bottom-full left-0 mb-1.5 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-xs font-medium text-white shadow-lg'>
+                className='absolute bottom-full left-0 mb-1.5 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-xs font-medium text-white'>
                 Email copied to clipboard!
               </motion.span>
             )}
@@ -211,13 +213,7 @@ const Sidebar = ({ user = null, pending = false }) => {
         {drawerOpen && (
           <div className='fixed inset-0 z-40 lg:hidden'>
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setDrawerOpen(false)} className='absolute inset-0 cursor-pointer bg-neutral-900/40' />
-            <motion.aside
-              initial={{ x: '-100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '-100%' }}
-              transition={{ type: 'tween', duration: 0.25, ease: 'easeOut' }}
-              role='dialog'
-              className='absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-white shadow-xl'>
+            <motion.aside initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }} transition={{ type: 'tween', duration: 0.25, ease: 'easeOut' }} role='dialog' className='absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-white'>
               <div className='flex h-14 items-center justify-between border-b border-neutral-200 px-4'>
                 <Brand />
                 <button type='button' onClick={() => setDrawerOpen(false)} aria-label='Close navigation' className='cursor-pointer rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100'>

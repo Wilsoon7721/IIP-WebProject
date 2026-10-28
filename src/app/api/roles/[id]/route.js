@@ -4,9 +4,15 @@ import { neon } from '@neondatabase/serverless';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const notFound = () => Response.json({ error: 'Role not found' }, { status: 404 });
 
-/** The role's priority and current permission ids, used to check who may change it. */
+/** The role's priority and permission ids, whether it's the only top-priority role, and the highest priority below it. */
 const findRole = async (sql, id) => {
-  const [role] = await sql`SELECT id, priority, ARRAY(SELECT rp.permission_id FROM auth.role_permissions rp WHERE rp.role_id = r.id) AS permission_ids FROM auth.roles r WHERE r.id = ${id}`;
+  const [role] = await sql`
+    SELECT r.id, r.priority, ARRAY(SELECT rp.permission_id FROM auth.role_permissions rp WHERE rp.role_id = r.id) AS permission_ids,
+      r.priority = (SELECT max(priority) FROM auth.roles) AND NOT EXISTS (SELECT 1 FROM auth.roles o WHERE o.id <> r.id AND o.priority = r.priority) AS sole_top,
+      (SELECT max(o.priority) FROM auth.roles o WHERE o.id <> r.id) AS next_priority
+    FROM auth.roles r
+    WHERE r.id = ${id}
+  `;
   return role;
 };
 
@@ -53,6 +59,8 @@ export const PATCH = async (request, { params }) => {
   if (!role) return notFound();
   if (!outranks(user, role.priority)) return Response.json({ error: 'You can only edit roles below your own priority' }, { status: 403 });
   if (priority !== undefined && !outranks(user, priority)) return Response.json({ error: 'Priority must be below your own' }, { status: 403 });
+  if (priority !== undefined && role.sole_top && role.next_priority !== null && priority < role.next_priority)
+    return Response.json({ error: `The Administrator role must keep the highest priority; it can't go below ${role.next_priority}` }, { status: 409 });
 
   const uniquePermissionIds = [...new Set(permissionIds ?? [])];
   const permissions = await sql`SELECT id, action_name FROM auth.permissions WHERE id = ANY(${uniquePermissionIds}::uuid[])`;
@@ -92,6 +100,7 @@ export const DELETE = async (_request, { params }) => {
   if (!hasPermission(user, 'roles.delete')) return deny(user);
   if (!role) return notFound();
   if (!outranks(user, role.priority)) return Response.json({ error: 'You can only delete roles below your own priority' }, { status: 403 });
+  if (role.sole_top) return Response.json({ error: 'The Administrator role is the only top-priority role and cannot be deleted' }, { status: 409 });
 
   await sql`DELETE FROM auth.roles WHERE id = ${id}`;
   return new Response(null, { status: 204 });

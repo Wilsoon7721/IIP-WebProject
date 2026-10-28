@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { Suspense, use, useEffect, useState } from 'react';
 
 const inputClass =
-  'block w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-900 shadow-xs placeholder:text-neutral-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/20 focus:outline-none disabled:bg-neutral-50 disabled:text-neutral-500';
+  'block w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/20 focus:outline-none disabled:bg-neutral-50 disabled:text-neutral-500';
 const expiryFormat = new Intl.DateTimeFormat('en-SG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Singapore' });
 
 const skeleton = (
@@ -42,7 +42,9 @@ const CompleteAccount = ({ params }) => {
         </span>
         <h2 className='mt-4 text-xl font-semibold text-neutral-900'>This invite link can't be used</h2>
         <p className='mt-2 text-sm text-neutral-500'>It may have expired, already been used, or been replaced by a newer invite. Ask an administrator to send you a new one.</p>
-        <Link href='/login' className='mt-6 inline-block text-sm font-medium text-brand-700 hover:text-brand-800'>Go to sign in</Link>
+        <Link href='/login' className='mt-6 inline-block text-sm font-medium text-brand-700 hover:text-brand-800'>
+          Go to sign in
+        </Link>
       </div>
     );
 
@@ -92,18 +94,27 @@ const CompleteAccount = ({ params }) => {
         </AnimatePresence>
 
         <div>
-          <label htmlFor='email' className='mb-1.5 block text-sm font-medium text-neutral-700'>Email</label>
+          <label htmlFor='email' className='mb-1.5 block text-sm font-medium text-neutral-700'>
+            Email
+          </label>
           <input id='email' name='email' type='email' autoComplete='username' value={invite.email} readOnly disabled className={inputClass} />
         </div>
 
         <div>
-          <label htmlFor='name' className='mb-1.5 block text-sm font-medium text-neutral-700'>Full name</label>
+          <label htmlFor='name' className='mb-1.5 block text-sm font-medium text-neutral-700'>
+            Full name
+          </label>
           <input id='name' name='name' autoComplete='name' defaultValue={invite.name ?? ''} maxLength={255} required autoFocus className={inputClass} />
         </div>
 
-        {[{ id: 'password', label: 'Password' }, { id: 'confirmPassword', label: 'Confirm password' }].map(({ id, label }) => (
+        {[
+          { id: 'password', label: 'Password' },
+          { id: 'confirmPassword', label: 'Confirm password' }
+        ].map(({ id, label }) => (
           <div key={id}>
-            <label htmlFor={id} className='mb-1.5 block text-sm font-medium text-neutral-700'>{label}</label>
+            <label htmlFor={id} className='mb-1.5 block text-sm font-medium text-neutral-700'>
+              {label}
+            </label>
             <div className='relative'>
               <input id={id} name={id} type={showPasswords ? 'text' : 'password'} autoComplete='new-password' minLength={minLength} required className={`${inputClass} pr-10`} />
               <button
@@ -121,9 +132,9 @@ const CompleteAccount = ({ params }) => {
         <button
           type='submit'
           disabled={pending}
-          className='flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-700 focus-visible:ring-3 focus-visible:ring-brand-500/30 focus-visible:outline-none disabled:cursor-wait disabled:opacity-70'>
+          className='flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-700 focus-visible:ring-3 focus-visible:ring-brand-500/30 focus-visible:outline-none disabled:cursor-wait disabled:opacity-70'>
           {pending && <Loader2 className='size-4 animate-spin' />}
-          {pending ? 'Setting up…' : 'Create my account'}
+          {pending ? 'Setting up...' : 'Create my account'}
         </button>
       </form>
     </>
