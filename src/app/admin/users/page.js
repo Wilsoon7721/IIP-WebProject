@@ -51,8 +51,12 @@ const UsersList = async () => {
       GROUP BY u.id
       ORDER BY u.created_at DESC
     `,
-    sql`SELECT id, name, priority FROM auth.roles ORDER BY priority DESC, name`,
-    sql`SELECT id, action_name FROM auth.permissions ORDER BY action_name`
+    sql`
+      SELECT r.id, r.name, r.description, r.priority, ARRAY(SELECT p.action_name FROM auth.role_permissions rp JOIN auth.permissions p ON p.id = rp.permission_id WHERE rp.role_id = r.id ORDER BY p.action_name) AS permissions
+      FROM auth.roles r
+      ORDER BY r.priority DESC, r.name
+    `,
+    sql`SELECT id, action_name, description FROM auth.permissions ORDER BY action_name`
   ]);
 
   const assignableRoles = roles.map((role) => ({ ...role, assignable: outranks(user, role.priority) }));
@@ -61,21 +65,28 @@ const UsersList = async () => {
     ...row,
     email: decrypt({ ciphertext, encryptedDek }, `auth.users.email:${row.id}`)
   }));
+  const administrators = rows.filter((row) => row.priority !== null && row.priority === user.top_priority);
+  const activeAdministrators = administrators.filter((row) => row.is_active).length;
   const actionsColumn = {
     label: 'Actions',
     className: 'sm:text-right',
     render: (row) => {
       const isSelf = row.id === user.id;
       const manageable = !isSelf && outranks(user, row.priority);
+      const isAdministrator = administrators.includes(row);
       return (
         <UserActions
           user={row}
           can={{
             name: hasPermission(user, 'users.edit.name') && (isSelf || manageable),
-            email: hasPermission(user, 'users.edit.email') && (isSelf || manageable),
             status: hasPermission(user, 'users.edit.status') && manageable,
             access: hasPermission(user, 'users.edit.permissions') && manageable,
             delete: hasPermission(user, 'users.delete') && manageable
+          }}
+          locks={{
+            delete: isAdministrator && administrators.length <= 1 && 'Last Administrator, so delete is locked.',
+            status: isAdministrator && row.is_active && activeAdministrators <= 1 && 'Last active Administrator, so status is locked.',
+            topRole: isAdministrator && administrators.length <= 1 && user.top_priority
           }}
           roles={assignableRoles}
           permissions={grantablePermissions} />
