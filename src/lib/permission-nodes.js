@@ -16,6 +16,7 @@ export const PERMISSIONS = {
   'roles.edit.*': 'Every roles.edit permission',
   'roles.delete': 'Delete roles below your own priority',
   'permissions.read': 'View registered permissions',
+  'permissions.write': 'Register, edit and delete permissions',
   'observatory.audit_logs': 'View audit logs and the flows they belong to',
   'observatory.clickstream': 'View the page views and clicks recorded inside flows'
 };

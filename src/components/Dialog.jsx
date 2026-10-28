@@ -53,6 +53,7 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
     onChange([...new Set([...selected, permission.id, ...covered])]);
   };
   const editable = permissions.filter((permission) => !isLocked(permission));
+  const allEditableSelected = editable.length > 0 && editable.every((permission) => selected.includes(permission.id));
   const groups = Object.entries(
     matches.reduce((byArea, permission) => {
       const area = permission.action_name.includes('.') ? permission.action_name.split('.')[0] : 'global';
@@ -79,12 +80,12 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
           disabled={editable.length === 0}
           onClick={() =>
             onChange(
-              selected.length > 1
+              allEditableSelected
                 ? selected.filter((id) => !editable.some((permission) => permission.id === id))
                 : [...new Set([...selected, ...editable.map((permission) => permission.id)])]
             )}>
-          {selected.length > 1 ? <MousePointer2Off className='size-4' /> : <MousePointer2 className='size-4' />}
-          {selected.length > 1 ? 'Unselect all' : 'Select all'}
+          {allEditableSelected ? <MousePointer2Off className='size-4' /> : <MousePointer2 className='size-4' />}
+          {allEditableSelected ? 'Unselect all' : 'Select all'}
         </Button>
       </div>
       {anyInherited && (

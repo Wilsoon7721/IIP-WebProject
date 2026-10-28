@@ -112,17 +112,14 @@ export const getCurrentUser = cache(async () => {
   return { ...rest, email: decrypt({ ciphertext, encryptedDek }, `auth.users.email:${user.id}`) };
 });
 
-const logInvite = ({ userId, inviteUrl, expiresAt }) => console.info(`[invite] Registration link for user ${userId}, valid until ${new Date(expiresAt).toISOString()}: ${inviteUrl}`);
-
 /** Issues a new user invite for a user */
-function newInvite(userId, baseUrl, onCreate = logInvite) {
+function newInvite(baseUrl) {
   const token = randomBytes(32).toString('base64url');
-  const inviteUrl = new URL(`/invite/${token}`, baseUrl).toString();
-  return { tokenHash: hashToken(token), inviteUrl, onCreate: async (expiresAt) => onCreate({ userId, inviteUrl, expiresAt }) };
+  return { tokenHash: hashToken(token), inviteUrl: new URL(`/invite/${token}`, baseUrl).toString() };
 }
 
 /** Creates a pending user from an email alone and returns. Returns a status (400 or 409) if the input is invalid */
-export async function createInvitedUser({ email, name = null, isActive = true, roleIds = [], permissionIds = [], invitedBy = null, parentFlowId = null, baseUrl, onCreate }) {
+export async function createInvitedUser({ email, name = null, isActive = true, roleIds = [], permissionIds = [], invitedBy = null, parentFlowId = null, baseUrl }) {
   const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
   const trimmedName = typeof name === 'string' && name.trim() ? name.trim() : null;
 
@@ -137,7 +134,7 @@ export async function createInvitedUser({ email, name = null, isActive = true, r
   const sql = neon(process.env.DATABASE_URL);
   const id = randomUUID();
   const { ciphertext, encryptedDek } = encrypt(normalized, `auth.users.email:${id}`);
-  const invite = newInvite(id, baseUrl, onCreate);
+  const invite = newInvite(baseUrl);
   const flow = startFlow(sql, 'users.invite', { userId: invitedBy, parentFlowId });
   try {
     const [, [user]] = await sql.transaction([
@@ -154,7 +151,6 @@ export async function createInvitedUser({ email, name = null, isActive = true, r
       })
     ]);
     const { expires_at: expiresAt, ...rest } = user;
-    await invite.onCreate(expiresAt);
     return { user: { ...rest, email: normalized, status: 'invited', role_ids: roleIds, permission_ids: permissionIds }, inviteUrl: invite.inviteUrl, expiresAt };
   } catch (error) {
     if (error.code === '23505') throw fail(409, 'A user with that email already exists');
@@ -165,24 +161,24 @@ export async function createInvitedUser({ email, name = null, isActive = true, r
 }
 
 /** Replaces an existing invite for a user who hasn't registered yet. The new link joins the user's invite flow */
-export async function reissueInvite({ userId, invitedBy = null, parentFlowId = null, baseUrl, onCreate }) {
+export async function reissueInvite({ userId, invitedBy = null, parentFlowId = null, baseUrl }) {
   if (!UUID.test(userId ?? '')) throw fail(404, 'User not found or already registered');
 
   const sql = neon(process.env.DATABASE_URL);
   const [pending] = await sql`SELECT (SELECT i.flow_id FROM auth.user_invites i WHERE i.user_id = u.id ORDER BY i.created_at DESC LIMIT 1) AS flow_id FROM auth.users u WHERE u.id = ${userId} AND COALESCE(u.password_hash, '') = ''`;
   if (!pending) throw fail(404, 'User not found or already registered');
 
-  const invite = newInvite(userId, baseUrl, onCreate);
+  const invite = newInvite(baseUrl);
   const flow = pending.flow_id ? null : startFlow(sql, 'users.invite', { userId: invitedBy, parentFlowId });
   const flowId = pending.flow_id ?? flow.id;
   const results = await sql.transaction([
     ...(flow ? [flow.query] : []),
+    sql`UPDATE observatory.flows SET status = 'open', ended_at = NULL WHERE id = ${flowId} AND status = 'abandoned'`,
     sql`WITH target AS (SELECT id FROM auth.users WHERE id = ${userId} AND COALESCE(password_hash, '') = ''), expire AS (UPDATE auth.user_invites SET expires_at = now() WHERE user_id IN (SELECT id FROM target) AND used_at IS NULL AND expires_at > now()) INSERT INTO auth.user_invites (user_id, token_hash, created_by, flow_id, expires_at) SELECT id, ${invite.tokenHash}, ${invitedBy}, ${flowId}, now() + make_interval(hours => ${INVITE_TTL_HOURS}) FROM target RETURNING expires_at`,
     logAudit(sql, { flowId, action: 'INVITE_REISSUED', userId: invitedBy, resource: { table: 'auth.users', id: userId } })
   ]);
   const [row] = results.at(-2);
   if (!row) throw fail(404, 'User not found or already registered');
 
-  await invite.onCreate(row.expires_at);
   return { inviteUrl: invite.inviteUrl, expiresAt: row.expires_at };
 }

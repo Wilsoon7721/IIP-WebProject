@@ -8,7 +8,12 @@ import { useState } from 'react';
 const inputClass = 'block w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/20 focus:outline-none';
 
 // Allows same-site only
-const safeNext = (value) => (value?.startsWith('/') && !value.startsWith('//') && !value.startsWith('/\\') ? value : '/');
+const safeNext = (value) => {
+  if (!value?.startsWith('/')) return '/';
+
+  const target = new URL(value, window.location.origin);
+  return target.origin === window.location.origin ? `${target.pathname}${target.search}${target.hash}` : '/';
+};
 
 const LoginPage = () => {
   const [error, setError] = useState(null);

@@ -219,7 +219,6 @@ INSERT INTO auth.permissions (action_name, description) VALUES
     ('users.read', 'View users and their access'),
     ('users.create', 'Invite new users'),
     ('users.edit.name', 'Change a user''s name'),
-    ('users.edit.email', 'Change a user''s email address'),
     ('users.edit.status', 'Activate or deactivate users'),
     ('users.edit.permissions', 'Change a user''s roles and direct permissions'),
     ('users.edit.*', 'Every users.edit permission'),

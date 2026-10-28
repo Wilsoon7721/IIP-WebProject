@@ -10,11 +10,22 @@ const flows = [];
 let timer = null;
 let lastPageView = null;
 
-/** Sends queued events now */
-export const flush = async () => {
+let inflight = null;
+
+const drain = async () => {
+  while (queue.length) {
+    const batch = queue.splice(0, 100);
+    const sent = await fetch('/api/clickstream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: batch }), keepalive: true }).then(() => true, () => false);
+    if (!sent) return queue.unshift(...batch);
+  }
+};
+
+/** Sends queued events now; calls share one in-flight drain so batches arrive in order */
+export const flush = () => {
   clearTimeout(timer);
   timer = null;
-  while (queue.length) await fetch('/api/clickstream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: queue.splice(0, 100) }), keepalive: true }).catch(() => null);
+  inflight ??= drain().finally(() => (inflight = null));
+  return inflight;
 };
 
 export const track = (type, { target = null, metadata = null, flowId = flows.at(-1)?.id ?? null } = {}) => {

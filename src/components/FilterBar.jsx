@@ -10,12 +10,11 @@ const FilterBar = ({ path, filters, defaults, placeholder, selects }) => {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [current, setCurrent] = useState(filters);
-  const [requested, setRequested] = useState([JSON.stringify(filters)]);
   const [query, setQuery] = useState(filters.q);
   const debounce = useRef(null);
 
-  if (!requested.includes(JSON.stringify(filters))) {
-    setRequested([JSON.stringify(filters)]);
+  // While a change is in flight the URL lags behind; once it settles, the URL (including Back/Forward) wins
+  if (!pending && JSON.stringify(filters) !== JSON.stringify(current)) {
     setCurrent(filters);
     setQuery(filters.q);
   }
@@ -23,7 +22,6 @@ const FilterBar = ({ path, filters, defaults, placeholder, selects }) => {
   const apply = (changes) => {
     const next = { ...current, ...changes };
     setCurrent(next);
-    setRequested((list) => [...list.slice(-9), JSON.stringify(next)]);
     const params = new URLSearchParams(Object.entries(next).filter(([key, value]) => value && value !== defaults[key]));
     startTransition(() => router.replace(params.size ? `${path}?${params}` : path, { scroll: false }));
   };
