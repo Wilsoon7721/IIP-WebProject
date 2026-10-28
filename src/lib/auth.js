@@ -9,7 +9,7 @@ export const SESSION_COOKIE = 'ovol_session';
 export const PASSWORD_MAX_LENGTH = 256;
 
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
-const INVITE_TTL_HOURS = 72;
+const INVITE_TTL_HOURS = 48;
 const ARGON2 = { memory: 131072, passes: 3, parallelism: 1, tagLength: 32 };
 const PHC = /^\$argon2id\$v=19\$m=(\d+),t=(\d+),p=(\d+)\$([A-Za-z0-9+/]+)\$([A-Za-z0-9+/]+)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
