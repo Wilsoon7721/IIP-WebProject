@@ -1,18 +1,15 @@
 import { findSessionUserId, SESSION_COOKIE } from '@/lib/auth';
+import { grants } from '@/lib/permission-nodes';
 import { neon } from '@neondatabase/serverless';
 import { cookies } from 'next/headers';
 
-/** Checks for wildcard and nested permissions */
-export const grants = (held, node) =>
-  held === node
-  || held === '*'
-  || (held.endsWith('.*')
-    && (node === held.slice(0, -2) || node.startsWith(held.slice(0, -1))));
-
 export const hasPermission = (user, node) => Boolean(user?.permissions.some((held) => grants(held, node)));
 
-/** Checks if the user's highest role outranks a given priority */
-export const outranks = (user, priority) => (user?.priority ?? -Infinity) > (priority ?? -Infinity);
+/** True when the user holds the top-priority role in auth.roles. */
+export const isAdministrator = (user) => user?.priority != null && user.priority === user.top_priority;
+
+/** Checks if the user's highest role outranks a given priority; Administrators also manage their own rank. */
+export const outranks = (user, priority) => (user?.priority ?? -Infinity) > (priority ?? -Infinity) || (isAdministrator(user) && priority === user.priority);
 
 export const deny = (user) =>
   Response.json(
@@ -31,7 +28,7 @@ export const getUser = async () => {
 
   const sql = neon(process.env.DATABASE_URL);
   const [user] =
-    await sql`SELECT u.id, (SELECT max(r.priority) FROM auth.user_roles ur JOIN auth.roles r ON r.id = ur.role_id WHERE ur.user_id = u.id) AS priority, ARRAY( SELECT p.action_name FROM auth.permissions p WHERE p.id IN ( SELECT up.permission_id FROM auth.user_permissions up WHERE up.user_id = u.id UNION SELECT rp.permission_id FROM auth.user_roles ur JOIN auth.role_permissions rp ON rp.role_id = ur.role_id WHERE ur.user_id = u.id ) ) AS permissions FROM auth.users u WHERE u.id = ${userId} AND u.is_active`;
+    await sql`SELECT u.id, (SELECT max(r.priority) FROM auth.user_roles ur JOIN auth.roles r ON r.id = ur.role_id WHERE ur.user_id = u.id) AS priority, (SELECT max(priority) FROM auth.roles) AS top_priority, ARRAY( SELECT p.action_name FROM auth.permissions p WHERE p.id IN ( SELECT up.permission_id FROM auth.user_permissions up WHERE up.user_id = u.id UNION SELECT rp.permission_id FROM auth.user_roles ur JOIN auth.role_permissions rp ON rp.role_id = ur.role_id WHERE ur.user_id = u.id ) ) AS permissions FROM auth.users u WHERE u.id = ${userId} AND u.is_active`;
 
   return user ?? null;
 };

@@ -1,6 +1,6 @@
 import RoleActions, { CreateRoleButton } from '@/app/admin/roles/RoleActions';
 import DataTable, { BadgeList, DataTableSkeleton } from '@/components/DataTable';
-import { getUser, hasPermission, outranks } from '@/lib/permissions';
+import { getUser, hasPermission, isAdministrator, outranks } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
@@ -27,16 +27,19 @@ const RolesList = async () => {
         COALESCE(array_agg(p.id) FILTER (WHERE p.id IS NOT NULL), '{}') AS permission_ids, (SELECT count(*)::int FROM auth.user_roles ur WHERE ur.role_id = r.id) AS user_count
       FROM auth.roles r LEFT JOIN auth.role_permissions rp ON rp.role_id = r.id LEFT JOIN auth.permissions p ON p.id = rp.permission_id GROUP BY r.id ORDER BY r.priority DESC, r.name
     `,
-    sql`SELECT id, action_name FROM auth.permissions ORDER BY action_name`
+    sql`SELECT id, action_name, description FROM auth.permissions ORDER BY action_name`
   ]);
 
-  const maxPriority = user.priority === null ? null : user.priority - 1;
+  const maxPriority = user.priority === null ? null : user.priority - (isAdministrator(user) ? 0 : 1);
   const grantablePermissions = permissions.map((permission) => ({ ...permission, grantable: hasPermission(user, permission.action_name) }));
   const actionsColumn = {
     label: 'Actions',
     className: 'sm:text-right',
     render: (role) => {
       const manageable = outranks(user, role.priority);
+      const others = roles.filter((other) => other.id !== role.id);
+      const soleTop = role.priority === user.top_priority && !others.some((other) => other.priority === role.priority);
+      const nextPriority = others.length ? Math.max(...others.map((other) => other.priority)) : null;
       return (
         <RoleActions
           role={role}
@@ -47,6 +50,7 @@ const RolesList = async () => {
             permissions: hasPermission(user, 'roles.edit.permissions') && manageable,
             delete: hasPermission(user, 'roles.delete') && manageable
           }}
+          locks={{ delete: soleTop && 'Only top-priority role, so delete is locked.', minPriority: soleTop ? nextPriority : null }}
           maxPriority={maxPriority}
           permissions={grantablePermissions} />
       );

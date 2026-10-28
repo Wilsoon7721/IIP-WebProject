@@ -26,3 +26,32 @@ body {
   color: var(--color-foreground);
   font-family: var(--font-poppins), sans-serif;
 }
+/* Thin scrollbars on a transparent track */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: --alpha(var(--color-neutral-500) / 35%) transparent;
+}
+
+*:hover {
+  scrollbar-color: --alpha(var(--color-neutral-500) / 55%) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background: --alpha(var(--color-neutral-500) / 35%) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: --alpha(var(--color-neutral-500) / 60%) padding-box;
+}
