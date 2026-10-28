@@ -1,6 +1,7 @@
+import UserActions, { InviteUserButton } from '@/app/admin/users/UserActions';
 import DataTable, { Badge, BadgeList, DataTableSkeleton } from '@/components/DataTable';
 import { decrypt } from '@/lib/crypto';
-import { getUser, hasPermission } from '@/lib/permissions';
+import { getUser, hasPermission, outranks } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
@@ -14,14 +15,21 @@ const columns = [
     label: 'User',
     render: (user) => (
       <span className='block'>
-        <span className='block font-medium text-neutral-900'>{user.name}</span>
+        <span className='block font-medium text-neutral-900'>{user.name ?? '—'}</span>
         <span className='block text-xs text-neutral-500'>{user.email}</span>
       </span>
     )
   },
   { label: 'Roles', render: (user) => <BadgeList items={user.roles} empty='No roles' highlightFirst /> },
-  { label: 'Direct grants', className: 'sm:text-right', render: (user) => user.direct_permissions },
-  { label: 'Status', render: (user) => <Badge tone={user.is_active ? 'brand' : 'danger'}>{user.is_active ? 'Active' : 'Disabled'}</Badge> },
+  { label: 'Direct grants', className: 'sm:text-right', render: (user) => user.permission_ids.length },
+  {
+    label: 'Status',
+    render: (user) => {
+      if (!user.is_active) return <Badge tone='danger'>Disabled</Badge>;
+
+      return user.invited ? <Badge>Invited</Badge> : <Badge tone='brand'>Active</Badge>;
+    }
+  },
   { label: 'Created', className: 'whitespace-nowrap', render: (user) => dateFormat.format(user.created_at) }
 ];
 
@@ -31,25 +39,60 @@ const UsersList = async () => {
   if (!hasPermission(user, 'users.read')) return <DataTable columns={[]} rows={[]} empty={user ? 'You do not have permission to view users.' : 'Sign in to view users.'} />;
 
   const sql = neon(process.env.DATABASE_URL);
-  const [users] = await Promise.all([
+  const [users, roles, permissions] = await Promise.all([
     sql`
-      SELECT u.id, u.name, u.email_ciphertext, u.email_encrypted_dek, u.is_active, u.created_at,
+      SELECT u.id, u.name, u.email_ciphertext, u.email_encrypted_dek, u.is_active, u.password_hash IS NULL AS invited, u.created_at, max(r.priority) AS priority,
         COALESCE(array_agg(r.name ORDER BY r.priority DESC, (SELECT count(*) FROM auth.role_permissions rp WHERE rp.role_id = r.id) DESC, r.name) FILTER (WHERE r.id IS NOT NULL), '{}') AS roles,
-        (SELECT count(*)::int FROM auth.user_permissions up WHERE up.user_id = u.id) AS direct_permissions
+        COALESCE(array_agg(r.id) FILTER (WHERE r.id IS NOT NULL), '{}') AS role_ids,
+        ARRAY(SELECT up.permission_id FROM auth.user_permissions up WHERE up.user_id = u.id) AS permission_ids
       FROM auth.users u
       LEFT JOIN auth.user_roles ur ON ur.user_id = u.id
       LEFT JOIN auth.roles r ON r.id = ur.role_id
       GROUP BY u.id
       ORDER BY u.created_at DESC
-    `
+    `,
+    sql`SELECT id, name, priority FROM auth.roles ORDER BY priority DESC, name`,
+    sql`SELECT id, action_name FROM auth.permissions ORDER BY action_name`
   ]);
 
+  const assignableRoles = roles.map((role) => ({ ...role, assignable: outranks(user, role.priority) }));
+  const grantablePermissions = permissions.map((permission) => ({ ...permission, grantable: hasPermission(user, permission.action_name) }));
   const rows = users.map(({ email_ciphertext: ciphertext, email_encrypted_dek: encryptedDek, ...row }) => ({
     ...row,
     email: decrypt({ ciphertext, encryptedDek }, `auth.users.email:${row.id}`)
   }));
+  const actionsColumn = {
+    label: 'Actions',
+    className: 'sm:text-right',
+    render: (row) => {
+      const isSelf = row.id === user.id;
+      const manageable = !isSelf && outranks(user, row.priority);
+      return (
+        <UserActions
+          user={row}
+          can={{
+            name: hasPermission(user, 'users.edit.name') && (isSelf || manageable),
+            email: hasPermission(user, 'users.edit.email') && (isSelf || manageable),
+            status: hasPermission(user, 'users.edit.status') && manageable,
+            access: hasPermission(user, 'users.edit.permissions') && manageable,
+            delete: hasPermission(user, 'users.delete') && manageable
+          }}
+          roles={assignableRoles}
+          permissions={grantablePermissions} />
+      );
+    }
+  };
 
-  return <DataTable columns={columns} rows={rows} rowKey={(row) => row.id} empty='No users yet.' />;
+  return (
+    <>
+      {hasPermission(user, 'users.create') && (
+        <div className='mb-4 flex justify-end'>
+          <InviteUserButton roles={assignableRoles.filter((role) => role.assignable)} />
+        </div>
+      )}
+      <DataTable columns={[...columns, actionsColumn]} rows={rows} rowKey={(row) => row.id} empty='No users yet.' />
+    </>
+  );
 };
 
 const UsersPage = () => {
