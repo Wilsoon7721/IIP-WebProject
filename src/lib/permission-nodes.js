@@ -15,8 +15,10 @@ export const PERMISSIONS = {
   'roles.edit.permissions': 'Change the permissions a role grants',
   'roles.edit.*': 'Every roles.edit permission',
   'roles.delete': 'Delete roles below your own priority',
-  'permissions.read': 'View registered permissions'
+  'permissions.read': 'View registered permissions',
+  'observatory.audit_logs': 'View audit logs and the flows they belong to',
+  'observatory.clickstream': 'View the page views and clicks recorded inside flows'
 };
 
-/** `a.b.*` grants `a.b` and everything under it, and `*` grants every node; safe to import on the client. */
+/** `a.b.*` grants `a.b` and everything under it, and `*` grants every node. */
 export const grants = (held, node) => held === node || held === '*' || (held.endsWith('.*') && (node === held.slice(0, -2) || node.startsWith(held.slice(0, -1))));
