@@ -1,5 +1,6 @@
+import RoleActions, { CreateRoleButton } from '@/app/admin/roles/RoleActions';
 import DataTable, { BadgeList, DataTableSkeleton } from '@/components/DataTable';
-import { getUser, hasPermission } from '@/lib/permissions';
+import { getUser, hasPermission, outranks } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
@@ -20,15 +21,48 @@ const RolesList = async () => {
   if (!hasPermission(user, 'roles.read')) return <DataTable columns={[]} rows={[]} empty={user ? 'You do not have permission to view roles.' : 'Sign in to view roles.'} />;
 
   const sql = neon(process.env.DATABASE_URL);
-  const [roles] = await Promise.all([
+  const [roles, permissions] = await Promise.all([
     sql`
       SELECT r.id, r.name, r.description, r.priority, COALESCE(array_agg(p.action_name ORDER BY p.action_name) FILTER (WHERE p.id IS NOT NULL), '{}') AS permissions,
-        (SELECT count(*)::int FROM auth.user_roles ur WHERE ur.role_id = r.id) AS user_count
+        COALESCE(array_agg(p.id) FILTER (WHERE p.id IS NOT NULL), '{}') AS permission_ids, (SELECT count(*)::int FROM auth.user_roles ur WHERE ur.role_id = r.id) AS user_count
       FROM auth.roles r LEFT JOIN auth.role_permissions rp ON rp.role_id = r.id LEFT JOIN auth.permissions p ON p.id = rp.permission_id GROUP BY r.id ORDER BY r.priority DESC, r.name
-    `
+    `,
+    sql`SELECT id, action_name FROM auth.permissions ORDER BY action_name`
   ]);
 
-  return <DataTable columns={columns} rows={roles} rowKey={(role) => role.id} empty='No roles yet.' />;
+  const maxPriority = user.priority === null ? null : user.priority - 1;
+  const grantablePermissions = permissions.map((permission) => ({ ...permission, grantable: hasPermission(user, permission.action_name) }));
+  const actionsColumn = {
+    label: 'Actions',
+    className: 'sm:text-right',
+    render: (role) => {
+      const manageable = outranks(user, role.priority);
+      return (
+        <RoleActions
+          role={role}
+          can={{
+            name: hasPermission(user, 'roles.edit.name') && manageable,
+            description: hasPermission(user, 'roles.edit.description') && manageable,
+            priority: hasPermission(user, 'roles.edit.priority') && manageable,
+            permissions: hasPermission(user, 'roles.edit.permissions') && manageable,
+            delete: hasPermission(user, 'roles.delete') && manageable
+          }}
+          maxPriority={maxPriority}
+          permissions={grantablePermissions} />
+      );
+    }
+  };
+
+  return (
+    <>
+      {hasPermission(user, 'roles.create') && maxPriority !== null && (
+        <div className='mb-4 flex justify-end'>
+          <CreateRoleButton maxPriority={maxPriority} permissions={grantablePermissions} />
+        </div>
+      )}
+      <DataTable columns={[...columns, actionsColumn]} rows={roles} rowKey={(role) => role.id} empty='No roles yet.' />
+    </>
+  );
 };
 
 const RolesPage = () => {
