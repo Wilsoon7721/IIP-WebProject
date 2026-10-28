@@ -13,11 +13,11 @@ export const POST = async (request, { params }) => {
     getUser(),
     sql`SELECT (SELECT max(r.priority) FROM auth.user_roles ur JOIN auth.roles r ON r.id = ur.role_id WHERE ur.user_id = u.id) AS priority FROM auth.users u WHERE u.id = ${id}`
   ]);
-  if (!hasPermission(user, 'users.create')) return deny(user);
-  if (target && !outranks(user, target.priority)) return Response.json({ error: 'You can only re-invite users below your own priority' }, { status: 403 });
+  if (!hasPermission(user, 'users.create')) return deny(user, { type: 'users.invite', permission: 'users.create', resource: { table: 'auth.users', id } });
+  if (target && !outranks(user, target.priority)) return deny(user, { type: 'users.invite', resource: { table: 'auth.users', id }, error: 'You can only re-invite users below your own priority' });
 
   try {
-    const result = await reissueInvite({ userId: id, invitedBy: user.id, baseUrl: process.env.APP_URL || new URL(request.url).origin });
+    const result = await reissueInvite({ userId: id, invitedBy: user.id, parentFlowId: user.parent_flow_id, baseUrl: process.env.APP_URL || new URL(request.url).origin });
     return Response.json({ invite_url: result.inviteUrl, invite_expires_at: result.expiresAt, ...result }, { status: 201 });
   } catch (error) {
     if (error.status) return Response.json({ error: error.message }, { status: error.status });

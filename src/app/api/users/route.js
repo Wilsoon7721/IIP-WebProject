@@ -11,7 +11,7 @@ const withEmail = ({ email_ciphertext: ciphertext, email_encrypted_dek: encrypte
 export const GET = async () => {
   await connection();
   const user = await getUser();
-  if (!hasPermission(user, 'users.read')) return deny(user);
+  if (!hasPermission(user, 'users.read')) return deny(user, { permission: 'users.read' });
 
   const sql = neon(process.env.DATABASE_URL);
   const users = await sql`
@@ -44,10 +44,10 @@ export const POST = async (request) => {
   if (roleId !== null && !UUID.test(roleId)) return Response.json({ error: 'roleId must be a UUID or null' }, { status: 400 });
 
   const user = await getUser();
-  if (!hasPermission(user, 'users.create')) return deny(user);
+  if (!hasPermission(user, 'users.create')) return deny(user, { type: 'users.invite', permission: 'users.create' });
 
   const roleIds = roleId ? [roleId] : [];
-  const refusal = await checkGrants(user, roleIds, []);
+  const refusal = await checkGrants(user, roleIds, [], 'users.invite');
   if (refusal) return refusal;
 
   try {
@@ -56,6 +56,7 @@ export const POST = async (request) => {
       name: typeof body?.email === 'string' ? body.email.trim().split('@')[0] : null,
       roleIds,
       invitedBy: user.id,
+      parentFlowId: user.parent_flow_id,
       baseUrl: process.env.APP_URL || new URL(request.url).origin
     });
     return Response.json({ ...invited, invite_url: inviteUrl, invite_expires_at: expiresAt }, { status: 201 });

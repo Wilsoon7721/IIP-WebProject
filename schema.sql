@@ -46,10 +46,22 @@ CREATE TABLE auth.user_permissions (
     PRIMARY KEY (user_id, permission_id)
 );
 
+CREATE TABLE observatory.flows (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    type VARCHAR(100) NOT NULL,
+    origin VARCHAR(10) NOT NULL CHECK (origin IN ('server', 'client')),
+    user_id UUID,
+    parent_flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'succeeded', 'failed', 'abandoned')),
+    started_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    ended_at TIMESTAMP WITH TIME ZONE
+);
+
 CREATE TABLE auth.sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     token_hash CHAR(64) UNIQUE NOT NULL,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     expires_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
@@ -62,14 +74,16 @@ CREATE TABLE auth.user_invites (
     SET NULL,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
-        used_at TIMESTAMP WITH TIME ZONE
+        used_at TIMESTAMP WITH TIME ZONE,
+        flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL
 );
 
 CREATE TABLE auth.ratelimiter (
     key VARCHAR(100) PRIMARY KEY,
     failures INTEGER NOT NULL DEFAULT 1,
     window_started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    locked_until TIMESTAMP WITH TIME ZONE
+    locked_until TIMESTAMP WITH TIME ZONE,
+    flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL
 );
 
 --- Observability
@@ -77,17 +91,25 @@ CREATE TABLE auth.ratelimiter (
 -- Not just for auth
 CREATE TABLE observatory.audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    seq BIGINT GENERATED ALWAYS AS IDENTITY,
+    flow_id UUID REFERENCES observatory.flows(id) ON DELETE RESTRICT,
     timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    user_id UUID REFERENCES auth.users(id) ON DELETE
-    SET NULL,
+    user_id UUID,
         action VARCHAR(100) NOT NULL,
-        resource_table VARCHAR(50) NOT NULL,
-        resource_id UUID NOT NULL,
+        outcome VARCHAR(10) NOT NULL DEFAULT 'success' CHECK (outcome IN ('success', 'failure', 'denied')),
+        resource_table VARCHAR(50),
+        resource_id UUID,
         diff JSONB -- Stores { "old_price": 50, "new_price": 55 }
 );
 
+CREATE FUNCTION observatory.reject_audit_log_change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'observatory.audit_logs is append-only'; END $$;
+CREATE TRIGGER audit_logs_append_only BEFORE UPDATE OR DELETE ON observatory.audit_logs FOR EACH ROW EXECUTE FUNCTION observatory.reject_audit_log_change();
+CREATE TRIGGER audit_logs_no_truncate BEFORE TRUNCATE ON observatory.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION observatory.reject_audit_log_change();
+
 CREATE TABLE observatory.clickstream_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    seq BIGINT GENERATED ALWAYS AS IDENTITY,
+    flow_id UUID REFERENCES observatory.flows(id) ON DELETE CASCADE,
     timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     session_id VARCHAR(255) NOT NULL,
     user_id UUID REFERENCES auth.users(id) ON DELETE
@@ -179,6 +201,9 @@ CREATE INDEX idx_audit_logs_resource ON observatory.audit_logs(resource_table, r
 CREATE INDEX idx_audit_logs_user_id ON observatory.audit_logs(user_id);
 CREATE INDEX idx_clickstream_session ON observatory.clickstream_events(session_id);
 CREATE INDEX idx_clickstream_timestamp ON observatory.clickstream_events(timestamp DESC);
+CREATE INDEX idx_audit_logs_flow ON observatory.audit_logs(flow_id, seq);
+CREATE INDEX idx_clickstream_flow ON observatory.clickstream_events(flow_id, seq);
+CREATE INDEX idx_flows_user_started ON observatory.flows(user_id, started_at DESC);
 
 -- Exception Report
 CREATE INDEX idx_po_line_items_po_id ON reports.po_line_items(po_id);
