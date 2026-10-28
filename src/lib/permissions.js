@@ -4,6 +4,7 @@ import { grants } from '@/lib/permission-nodes';
 import { neon } from '@neondatabase/serverless';
 import { cookies, headers } from 'next/headers';
 import { forbidden, unauthorized } from 'next/navigation';
+import { cache } from 'react';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -30,7 +31,7 @@ export const deny = async (user, { type, permission = null, resource = null, err
 };
 
 /** The signed-in active user with their roles' top priority and permissions; `parent_flow_id` is where their actions' flows nest */
-export const getUser = async () => {
+export const getUser = cache(async () => {
   const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
   const session = await findSession(cookieStore.get(SESSION_COOKIE)?.value);
   if (!session) return null;
@@ -56,7 +57,7 @@ export const getUser = async () => {
 
   const { client_flow_id: clientFlow, ...rest } = user;
   return { ...rest, session_flow_id: session.flow_id, parent_flow_id: clientFlow ?? session.flow_id };
-};
+});
 
 /** A 400/403 response when any role isn't below the user or any permission isn't held by them; `type` names the denied flow */
 export const checkGrants = async (user, roleIds, permissionIds, type) => {
