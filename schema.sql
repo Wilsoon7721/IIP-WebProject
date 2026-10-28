@@ -19,11 +19,11 @@ CREATE TABLE auth.permissions (
 
 CREATE TABLE auth.users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name VARCHAR(255) NOT NULL,
+    name VARCHAR(255),
     email_blind_index VARCHAR(255) UNIQUE NOT NULL,
     email_ciphertext TEXT NOT NULL,
     email_encrypted_dek VARCHAR(255) NOT NULL,
-    password_hash VARCHAR(255) NOT NULL,
+    password_hash VARCHAR(255),
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -44,6 +44,32 @@ CREATE TABLE auth.user_permissions (
     user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
     permission_id UUID REFERENCES auth.permissions(id) ON DELETE CASCADE,
     PRIMARY KEY (user_id, permission_id)
+);
+
+CREATE TABLE auth.sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    token_hash CHAR(64) UNIQUE NOT NULL,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+
+CREATE TABLE auth.user_invites (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    token_hash CHAR(64) UNIQUE NOT NULL,
+    created_by UUID REFERENCES auth.users(id) ON DELETE
+    SET NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+        used_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE auth.ratelimiter (
+    key VARCHAR(100) PRIMARY KEY,
+    failures INTEGER NOT NULL DEFAULT 1,
+    window_started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    locked_until TIMESTAMP WITH TIME ZONE
 );
 
 --- Observability
@@ -144,6 +170,8 @@ CREATE INDEX idx_role_permissions_role_id ON auth.role_permissions(role_id);
 CREATE INDEX idx_role_permissions_permission_id ON auth.role_permissions(permission_id);
 CREATE INDEX idx_user_permissions_user_id ON auth.user_permissions(user_id);
 CREATE INDEX idx_user_permissions_permission_id ON auth.user_permissions(permission_id);
+CREATE INDEX idx_sessions_user_id ON auth.sessions(user_id);
+CREATE INDEX idx_user_invites_user_id ON auth.user_invites(user_id);
 
 -- Observability
 CREATE INDEX idx_audit_logs_timestamp ON observatory.audit_logs(timestamp DESC);
