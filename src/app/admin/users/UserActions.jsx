@@ -26,11 +26,11 @@ export const InviteUserButton = ({ roles }) => {
         <UserPlus className='size-4' />
         Invite user
       </Button>
-      <Dialog open={open} onClose={close} title='Invite user'>
+      <Dialog open={open} onClose={close} title='Invite user' flow='users.invite'>
         {invite
           ? (
             <>
-              <div className='space-y-3 px-5 py-4 text-sm text-neutral-600'>
+              <div data-private className='space-y-3 px-5 py-4 text-sm text-neutral-600'>
                 <p>
                   <span className='font-medium text-neutral-900'>{invite.email}</span> has been invited. Email isn't set up yet, so share this registration link with them. It expires{' '}
                   {new Date(invite.invite_expires_at).toLocaleString('en-SG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Singapore' })}.
@@ -38,7 +38,7 @@ export const InviteUserButton = ({ roles }) => {
                 <input readOnly value={invite.invite_url} onFocus={(event) => event.target.select()} className={`${INPUT} font-mono text-xs`} />
               </div>
               <DialogActions>
-                <Button onClick={() => navigator.clipboard.writeText(invite.invite_url).catch(() => {})}>Copy link</Button>
+                <Button data-track='users.invite.copy-link' onClick={() => navigator.clipboard.writeText(invite.invite_url).catch(() => {})}>Copy link</Button>
                 <Button tone='secondary' onClick={close}>
                   Done
                 </Button>
@@ -123,6 +123,7 @@ const UserActions = ({ user, can, locks, roles, permissions }) => {
       {canEdit && (
         <Button
           tone='ghost'
+          data-track='users.edit'
           aria-label={`Edit ${user.name ?? user.email}`}
           className='px-2 py-1.5'
           onClick={() => {
@@ -137,12 +138,12 @@ const UserActions = ({ user, can, locks, roles, permissions }) => {
         </Button>
       )}
       {can.delete && (
-        <Button tone='ghost' aria-label={`Delete ${user.name ?? user.email}`} title={locks.delete || undefined} disabled={Boolean(locks.delete)} className='px-2 py-1.5 hover:text-red-600' onClick={confirmDelete}>
+        <Button tone='ghost' data-track='users.delete' aria-label={`Delete ${user.name ?? user.email}`} title={locks.delete || undefined} disabled={Boolean(locks.delete)} className='px-2 py-1.5 hover:text-red-600' onClick={confirmDelete}>
           <Trash2 className='size-4' />
         </Button>
       )}
 
-      <Dialog wide open={dialog === 'edit'} onClose={close} title={`Edit ${user.name ?? user.email}`}>
+      <Dialog wide open={dialog === 'edit'} onClose={close} title={`Edit ${user.name ?? user.email}`} flow='users.edit'>
         {form && (
           <form
             className='flex min-h-0 flex-1 flex-col'
@@ -303,7 +304,7 @@ const UserActions = ({ user, can, locks, roles, permissions }) => {
         )}
       </Dialog>
 
-      <ConfirmDialog open={dialog === 'delete'} onClose={close} title='Delete user' confirmLabel='Delete user' onConfirm={() => submit(`/api/users/${user.id}`, 'DELETE')} pending={pending} status={status} error={error}>
+      <ConfirmDialog open={dialog === 'delete'} onClose={close} title='Delete user' flow='users.delete' confirmLabel='Delete user' onConfirm={() => submit(`/api/users/${user.id}`, 'DELETE')} pending={pending} status={status} error={error}>
         <span className='font-medium text-neutral-900'>{user.name ?? user.email}</span> ({user.email}) will lose access immediately. This cannot be undone.
       </ConfirmDialog>
     </span>

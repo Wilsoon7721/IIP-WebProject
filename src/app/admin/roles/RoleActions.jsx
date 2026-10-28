@@ -57,7 +57,7 @@ export const CreateRoleButton = ({ maxPriority, permissions }) => {
         <Plus className='size-4' />
         New role
       </Button>
-      <Dialog wide open={form !== null} onClose={close} title='New role'>
+      <Dialog wide open={form !== null} onClose={close} title='New role' flow='roles.create'>
         <form
           className='flex min-h-0 flex-1 flex-col'
           onSubmit={(event) => {
@@ -106,6 +106,7 @@ const RoleActions = ({ role, can, locks, maxPriority, permissions }) => {
       {canEdit && (
         <Button
           tone='ghost'
+          data-track='roles.edit'
           aria-label={`Edit ${role.name}`}
           className='px-2 py-1.5'
           onClick={() => {
@@ -117,12 +118,12 @@ const RoleActions = ({ role, can, locks, maxPriority, permissions }) => {
         </Button>
       )}
       {can.delete && (
-        <Button tone='ghost' aria-label={`Delete ${role.name}`} title={locks.delete || undefined} disabled={Boolean(locks.delete)} className='px-2 py-1.5 hover:text-red-600' onClick={confirmDelete}>
+        <Button tone='ghost' data-track='roles.delete' aria-label={`Delete ${role.name}`} title={locks.delete || undefined} disabled={Boolean(locks.delete)} className='px-2 py-1.5 hover:text-red-600' onClick={confirmDelete}>
           <Trash2 className='size-4' />
         </Button>
       )}
 
-      <Dialog wide open={dialog === 'edit'} onClose={close} title={`Edit ${role.name}`}>
+      <Dialog wide open={dialog === 'edit'} onClose={close} title={`Edit ${role.name}`} flow='roles.edit'>
         <form
           className='flex min-h-0 flex-1 flex-col'
           onSubmit={(event) => {
@@ -150,7 +151,7 @@ const RoleActions = ({ role, can, locks, maxPriority, permissions }) => {
         </form>
       </Dialog>
 
-      <ConfirmDialog open={dialog === 'delete'} onClose={close} title='Delete role' confirmLabel='Delete role' onConfirm={() => submit(`/api/roles/${role.id}`, 'DELETE')} pending={pending} status={status} error={error}>
+      <ConfirmDialog open={dialog === 'delete'} onClose={close} title='Delete role' flow='roles.delete' confirmLabel='Delete role' onConfirm={() => submit(`/api/roles/${role.id}`, 'DELETE')} pending={pending} status={status} error={error}>
         <span className='font-medium text-neutral-900'>{role.name}</span> will be removed from {role.user_count === 1 ? '1 user' : `${role.user_count} users`}, who lose the permissions it grants. This cannot be undone.
       </ConfirmDialog>
     </span>

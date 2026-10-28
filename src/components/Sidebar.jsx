@@ -1,5 +1,6 @@
 'use client';
 
+import { flush } from '@/components/Clickstream';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronDown, KeyRound, LogIn, LogOut, Menu, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
 import Link from 'next/link';
@@ -116,7 +117,7 @@ const UserCard = ({ user, pending, onNavigate }) => {
 
   return (
     <div className='border-t border-neutral-200 p-3'>
-      <div className='flex items-center gap-3 rounded-lg p-2'>
+      <div data-private className='flex items-center gap-3 rounded-lg p-2'>
         <span className='grid size-9 shrink-0 place-items-center rounded-sm bg-brand-600 text-sm font-semibold text-white'>
           {user.name
             .trim()
@@ -140,6 +141,7 @@ const UserCard = ({ user, pending, onNavigate }) => {
               clearTimeout(timer.current);
               timer.current = setTimeout(() => setCopied(false), 2000);
             }}
+            data-track='sidebar.copy-email'
             aria-label={`Copy email address ${user.email}`}
             className='group/email relative block h-4 w-full cursor-pointer overflow-hidden text-left text-xs'>
             <span className='block truncate text-neutral-500 transition-transform duration-200 group-hover/email:-translate-y-full group-focus-visible/email:-translate-y-full'>{user.primary_role?.name ?? 'No role assigned'}</span>
@@ -164,9 +166,11 @@ const UserCard = ({ user, pending, onNavigate }) => {
           disabled={signingOut}
           onClick={async () => {
             setSigningOut(true);
+            await flush();
             await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
             window.location.assign('/login');
           }}
+          data-track='sidebar.sign-out'
           aria-label='Sign out'
           title='Sign out'
           className='shrink-0 cursor-pointer rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50'>
