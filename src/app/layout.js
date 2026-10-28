@@ -1,11 +1,15 @@
 import Clickstream from '@/components/Clickstream';
 import Sidebar from '@/components/Sidebar';
 import { getCurrentUser } from '@/lib/auth';
+import { getUser } from '@/lib/permissions';
 import { Poppins } from 'next/font/google';
 import { Suspense } from 'react';
 import './globals.css';
 
-const SessionSidebar = async () => <Sidebar user={await getCurrentUser()} />;
+const SessionSidebar = async () => {
+  const [user, access] = await Promise.all([getCurrentUser(), getUser()]);
+  return <Sidebar user={user} permissions={access?.permissions ?? []} />;
+};
 
 const poppins = Poppins({
   variable: '--font-poppins',
