@@ -4,28 +4,30 @@ const DataTable = ({ columns, rows, rowKey, empty }) => {
 
   return (
     <div className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
-      <table className='hidden w-full text-left text-sm sm:table'>
-        <thead className='border-b border-neutral-200 bg-neutral-50 text-xs font-medium uppercase tracking-wider text-neutral-500'>
-          <tr>
-            {columns.map((column) => (
-              <th key={column.label} scope='col' className={`px-4 py-3 font-medium ${column.className ?? ''}`}>
-                {column.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className='divide-y divide-neutral-100'>
-          {rows.map((row) => (
-            <tr key={rowKey(row)} className='hover:bg-neutral-50'>
+      <div className='hidden overflow-x-auto sm:block'>
+        <table className='w-full text-left text-sm'>
+          <thead className='border-b border-neutral-200 bg-neutral-50 text-xs font-medium uppercase tracking-wider text-neutral-500'>
+            <tr>
               {columns.map((column) => (
-                <td key={column.label} className={`px-4 py-3 align-top text-neutral-700 ${column.className ?? ''}`}>
-                  {column.render(row)}
-                </td>
+                <th key={column.label} scope='col' className={`px-4 py-3 font-medium ${column.className ?? ''}`}>
+                  {column.label}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className='divide-y divide-neutral-100'>
+            {rows.map((row) => (
+              <tr key={rowKey(row)} className='hover:bg-neutral-50'>
+                {columns.map((column) => (
+                  <td key={column.label} className={`px-4 py-3 align-top text-neutral-700 ${column.className ?? ''}`}>
+                    {column.render(row)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       <ul className='divide-y divide-neutral-100 sm:hidden'>
         {rows.map((row) => (
@@ -62,6 +64,7 @@ export const Badge = ({ children, tone = 'neutral' }) => {
   const tones = {
     neutral: 'bg-neutral-100 text-neutral-700 ring-neutral-200',
     brand: 'bg-brand-50 text-brand-700 ring-brand-200',
+    warning: 'bg-amber-50 text-amber-800 ring-amber-200',
     danger: 'bg-red-50 text-red-700 ring-red-200'
   };
   return <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${tones[tone]}`}>{children}</span>;
