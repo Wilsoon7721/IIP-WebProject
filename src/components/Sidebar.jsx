@@ -1,8 +1,9 @@
 'use client';
 
 import { flush } from '@/components/Clickstream';
+import { grants } from '@/lib/permission-nodes';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, KeyRound, LogIn, LogOut, Menu, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
+import { ChevronDown, KeyRound, LogIn, LogOut, Menu, MousePointerClick, ScrollText, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
@@ -12,9 +13,11 @@ const NAVIGATION = [
     label: 'Administration',
     icon: ShieldUser,
     items: [
-      { href: '/admin/users', label: 'All Users', icon: Users },
-      { href: '/admin/roles', label: 'All Roles', icon: ShieldCheck },
-      { href: '/admin/permissions', label: 'All Permissions', icon: KeyRound }
+      { href: '/admin/users', label: 'All Users', icon: Users, permission: 'users.read' },
+      { href: '/admin/roles', label: 'All Roles', icon: ShieldCheck, permission: 'roles.read' },
+      { href: '/admin/permissions', label: 'All Permissions', icon: KeyRound, permission: 'permissions.read' },
+      { href: '/admin/audit-logs', label: 'Audit Logs', icon: ScrollText, permission: 'observatory.audit_logs' },
+      { href: '/admin/clickstream', label: 'Clickstream', icon: MousePointerClick, permission: 'observatory.clickstream' }
     ]
   }
 ];
@@ -29,12 +32,22 @@ const Brand = () => (
   </Link>
 );
 
-const Navigation = ({ collapsed, onToggle, onNavigate }) => {
+/** Only the items whose permission node the user holds; categories left empty are dropped */
+const Navigation = ({ permissions, pending, collapsed, onToggle, onNavigate }) => {
   const pathname = usePathname();
+  const categories = NAVIGATION.map((category) => ({ ...category, items: category.items.filter((item) => permissions.some((held) => grants(held, item.permission))) })).filter((category) => category.items.length);
+
+  if (pending)
+    return (
+      <nav className='flex-1 space-y-2 px-5 py-6' aria-hidden='true'>
+        {[0, 1, 2].map((index) => <span key={index} className='block h-3 w-3/4 animate-pulse rounded bg-neutral-100' />)}
+      </nav>
+    );
+  if (!categories.length) return <nav className='flex-1 px-5 py-6 text-sm text-neutral-500'>There is nothing you can access.</nav>;
 
   return (
     <nav className='flex-1 space-y-4 overflow-y-auto px-3 py-4'>
-      {NAVIGATION.map(({ label, icon: CategoryIcon, items }) => {
+      {categories.map(({ label, icon: CategoryIcon, items }) => {
         const open = !collapsed[label];
         return (
           <div key={label}>
@@ -181,7 +194,7 @@ const UserCard = ({ user, pending, onNavigate }) => {
   );
 };
 
-const Sidebar = ({ user = null, pending = false }) => {
+const Sidebar = ({ user = null, permissions = [], pending = false }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState({});
   const toggleCategory = (label) => setCollapsed((current) => ({ ...current, [label]: !current[label] }));
@@ -201,7 +214,7 @@ const Sidebar = ({ user = null, pending = false }) => {
           <Brand />
         </div>
         <Suspense fallback={<nav className='flex-1' />}>
-          <Navigation collapsed={collapsed} onToggle={toggleCategory} />
+          <Navigation permissions={permissions} pending={pending} collapsed={collapsed} onToggle={toggleCategory} />
         </Suspense>
         <UserCard user={user} pending={pending} />
       </aside>
@@ -225,7 +238,7 @@ const Sidebar = ({ user = null, pending = false }) => {
                 </button>
               </div>
               <Suspense fallback={<nav className='flex-1' />}>
-                <Navigation collapsed={collapsed} onToggle={toggleCategory} onNavigate={() => setDrawerOpen(false)} />
+                <Navigation permissions={permissions} pending={pending} collapsed={collapsed} onToggle={toggleCategory} onNavigate={() => setDrawerOpen(false)} />
               </Suspense>
               <UserCard user={user} pending={pending} onNavigate={() => setDrawerOpen(false)} />
             </motion.aside>
