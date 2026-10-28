@@ -21,7 +21,7 @@ export const metadata = {
 const RootLayout = ({ children }) => {
   return (
     <html lang='en' className={`${poppins.variable} h-full antialiased`}>
-      <body className={`${poppins.className} group/body min-h-full flex flex-col`}>
+      <body className={`${poppins.className} group/body min-h-full flex flex-col bg-background text-foreground`}>
         <Suspense>
           <Clickstream />
         </Suspense>

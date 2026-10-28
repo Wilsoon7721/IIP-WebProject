@@ -3,6 +3,9 @@ const nextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   agentRules: false,
+  experimental: {
+    authInterrupts: true
+  },
   turbopack: {
     rules: {
       '*.css': {

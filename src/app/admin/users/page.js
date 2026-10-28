@@ -1,7 +1,7 @@
 import UserActions, { InviteUserButton } from '@/app/admin/users/UserActions';
 import DataTable, { Badge, BadgeList, DataTableSkeleton } from '@/components/DataTable';
 import { decrypt } from '@/lib/crypto';
-import { getUser, hasPermission, outranks } from '@/lib/permissions';
+import { getUser, hasPermission, outranks, requirePermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
@@ -36,7 +36,7 @@ const columns = [
 const UsersList = async () => {
   await connection();
   const user = await getUser();
-  if (!hasPermission(user, 'users.read')) return <DataTable columns={[]} rows={[]} empty={user ? 'You do not have permission to view users.' : 'Sign in to view users.'} />;
+  requirePermission(user, 'users.read');
 
   const sql = neon(process.env.DATABASE_URL);
   const [users, roles, permissions] = await Promise.all([

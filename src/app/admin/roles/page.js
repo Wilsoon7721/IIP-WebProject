@@ -1,6 +1,6 @@
 import RoleActions, { CreateRoleButton } from '@/app/admin/roles/RoleActions';
 import DataTable, { BadgeList, DataTableSkeleton } from '@/components/DataTable';
-import { getUser, hasPermission, isAdministrator, outranks } from '@/lib/permissions';
+import { getUser, hasPermission, isAdministrator, outranks, requirePermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
@@ -18,7 +18,7 @@ const columns = [
 const RolesList = async () => {
   await connection();
   const user = await getUser();
-  if (!hasPermission(user, 'roles.read')) return <DataTable columns={[]} rows={[]} empty={user ? 'You do not have permission to view roles.' : 'Sign in to view roles.'} />;
+  requirePermission(user, 'roles.read');
 
   const sql = neon(process.env.DATABASE_URL);
   const [roles, permissions] = await Promise.all([
