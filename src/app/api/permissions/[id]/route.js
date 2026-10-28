@@ -1,3 +1,4 @@
+import { auditAction } from '@/lib/audit';
 import { deny, getUser, hasPermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 
@@ -10,7 +11,7 @@ export const GET = async (_request, { params }) => {
   if (!UUID.test(id)) return notFound();
 
   const user = await getUser();
-  if (!hasPermission(user, 'permissions.read')) return deny(user);
+  if (!hasPermission(user, 'permissions.read')) return deny(user, { permission: 'permissions.read' });
 
   const sql = neon(process.env.DATABASE_URL);
   const [permission] = await sql`
@@ -39,13 +40,21 @@ export const PUT = async (request, { params }) => {
   if (description !== null && typeof description !== 'string') return Response.json({ error: 'description must be a string or null' }, { status: 400 });
 
   const sql = neon(process.env.DATABASE_URL);
-  const [user, [current]] = await Promise.all([getUser(), sql`SELECT action_name FROM auth.permissions WHERE id = ${id}`]);
-  if (!hasPermission(user, 'permissions.write')) return deny(user);
+  const [user, [current]] = await Promise.all([getUser(), sql`SELECT action_name, description FROM auth.permissions WHERE id = ${id}`]);
+  if (!hasPermission(user, 'permissions.write')) return deny(user, { type: 'permissions.update', permission: 'permissions.write', resource: { table: 'auth.permissions', id } });
   if (!current) return notFound();
-  if (!hasPermission(user, current.action_name) || !hasPermission(user, actionName)) return Response.json({ error: 'You can only rename permissions to and from nodes you hold' }, { status: 403 });
+  if (!hasPermission(user, current.action_name) || !hasPermission(user, actionName)) return deny(user, { type: 'permissions.update', resource: { table: 'auth.permissions', id }, error: 'You can only rename permissions to and from nodes you hold' });
 
   try {
-    const [permission] = await sql`UPDATE auth.permissions SET action_name = ${actionName}, description = ${description} WHERE id = ${id} RETURNING id, action_name, description`;
+    const [[permission]] = await sql.transaction([
+      sql`UPDATE auth.permissions SET action_name = ${actionName}, description = ${description} WHERE id = ${id} RETURNING id, action_name, description`,
+      ...auditAction(sql, user, {
+        type: 'permissions.update',
+        action: 'PERMISSION_UPDATED',
+        resource: { table: 'auth.permissions', id },
+        diff: { action_name: { from: current.action_name, to: actionName }, description: { from: current.description, to: description } }
+      })
+    ]);
     return permission ? Response.json(permission) : notFound();
   } catch (error) {
     if (error.code === '23505') return Response.json({ error: 'That permission node is already registered' }, { status: 409 });
@@ -58,10 +67,26 @@ export const DELETE = async (_request, { params }) => {
   const { id } = await params;
   if (!UUID.test(id)) return notFound();
 
-  const user = await getUser();
-  if (!hasPermission(user, 'permissions.write')) return deny(user);
-
   const sql = neon(process.env.DATABASE_URL);
-  const rows = await sql`DELETE FROM auth.permissions WHERE id = ${id} RETURNING id`;
-  return rows.length ? new Response(null, { status: 204 }) : notFound();
+  const [user, [permission]] = await Promise.all([
+    getUser(),
+    sql`
+      SELECT p.action_name, p.description, ARRAY(SELECT rp.role_id FROM auth.role_permissions rp WHERE rp.permission_id = p.id) AS role_ids,
+        ARRAY(SELECT up.user_id FROM auth.user_permissions up WHERE up.permission_id = p.id) AS user_ids
+      FROM auth.permissions p WHERE p.id = ${id}
+    `
+  ]);
+  if (!hasPermission(user, 'permissions.write')) return deny(user, { type: 'permissions.delete', permission: 'permissions.write', resource: { table: 'auth.permissions', id } });
+  if (!permission) return notFound();
+
+  await sql.transaction([
+    sql`DELETE FROM auth.permissions WHERE id = ${id}`,
+    ...auditAction(sql, user, {
+      type: 'permissions.delete',
+      action: 'PERMISSION_DELETED',
+      resource: { table: 'auth.permissions', id },
+      diff: Object.fromEntries(Object.entries(permission).map(([field, value]) => [field, { from: value }]))
+    })
+  ]);
+  return new Response(null, { status: 204 });
 };
