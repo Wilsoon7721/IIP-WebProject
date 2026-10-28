@@ -1,6 +1,7 @@
 'use client';
 
-import { Check, CircleAlert, CircleX, LoaderCircle, X } from 'lucide-react';
+import { grants } from '@/lib/permission-nodes';
+import { Check, CircleAlert, CircleX, LoaderCircle, MousePointer2, MousePointer2Off, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
@@ -31,7 +32,7 @@ export const Field = ({ label, hint, children }) => {
   );
 };
 
-/** Permissions grouped by their first segment, with one search box and 10 per page in each group; `alsoFrom` only tags. */
+/** Grouped, searchable permissions; a ticked wildcard ticks and locks what it covers, and `alsoFrom` only tags. */
 export const PermissionPicker = ({ permissions, selected, onChange, isLocked, alsoFrom = () => null }) => {
   const [query, setQuery] = useState('');
   const [hideInherited, setHideInherited] = useState(false);
@@ -41,6 +42,17 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
   const matches = permissions.filter((permission) => !(hideInherited && alsoFrom(permission) && !selected.includes(permission.id))).filter((permission) =>
     !search || permission.action_name.toLowerCase().includes(search) || permission.description?.toLowerCase().includes(search)
   );
+  const selectedNodes = permissions.filter((permission) => selected.includes(permission.id));
+  const coveredBy = (permission) =>
+    selectedNodes.filter((parent) => parent.id !== permission.id && parent.action_name.endsWith('*') && grants(parent.action_name, permission.action_name)).sort((a, b) => b.action_name.length - a.action_name.length)[0]
+      ?.action_name;
+  const toggle = (permission, checked) => {
+    if (!checked) return onChange(selected.filter((id) => id !== permission.id));
+
+    const covered = permission.action_name.endsWith('*') ? permissions.filter((child) => grants(permission.action_name, child.action_name)).map((child) => child.id) : [permission.id];
+    onChange([...new Set([...selected, permission.id, ...covered])]);
+  };
+  const editable = permissions.filter((permission) => !isLocked(permission));
   const groups = Object.entries(
     matches.reduce((byArea, permission) => {
       const area = permission.action_name.includes('.') ? permission.action_name.split('.')[0] : 'global';
@@ -50,16 +62,26 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
 
   return (
     <div className='space-y-3'>
-      <input
-        type='search'
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setPages({});
-        }}
-        placeholder='Search permissions'
-        aria-label='Search permissions'
-        className={INPUT} />
+      <div className='flex gap-2'>
+        <input
+          type='search'
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setPages({});
+          }}
+          placeholder='Search permissions'
+          aria-label='Search permissions'
+          className={`${INPUT} min-w-0 flex-1`} />
+        <Button
+          tone='secondary'
+          className='shrink-0'
+          disabled={editable.length === 0}
+          onClick={() => onChange(selected.length > 1 ? selected.filter((id) => !editable.some((permission) => permission.id === id)) : [...new Set([...selected, ...editable.map((permission) => permission.id)])])}>
+          {selected.length > 1 ? <MousePointer2Off className='size-4' /> : <MousePointer2 className='size-4' />}
+          {selected.length > 1 ? 'Unselect all' : 'Select all'}
+        </Button>
+      </div>
       {anyInherited && (
         <label className='flex min-h-9 cursor-pointer items-center gap-2 text-sm text-neutral-700'>
           <input
@@ -90,19 +112,25 @@ export const PermissionPicker = ({ permissions, selected, onChange, isLocked, al
             <ul className='divide-y divide-neutral-100 border-t border-neutral-200'>
               {items.slice(page * 10, page * 10 + 10).map((permission) => {
                 const source = alsoFrom(permission);
-                const locked = isLocked(permission);
+                const parent = coveredBy(permission);
+                const locked = Boolean(parent) || isLocked(permission);
                 return (
                   <li key={permission.id}>
                     <label className={`flex min-h-11 items-start gap-3 px-3 py-2.5 text-sm ${locked ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-neutral-50'}`}>
                       <input
                         type='checkbox'
-                        checked={selected.includes(permission.id)}
+                        checked={Boolean(parent) || selected.includes(permission.id)}
                         disabled={locked}
-                        onChange={(event) => onChange(event.target.checked ? [...selected, permission.id] : selected.filter((id) => id !== permission.id))}
+                        onChange={(event) => toggle(permission, event.target.checked)}
                         className='mt-0.5 size-4 shrink-0 accent-brand-600' />
                       <span className='min-w-0 flex-1'>
                         <code className={`block break-all font-mono text-[13px] ${locked ? 'text-neutral-400' : 'text-neutral-900'}`}>{permission.action_name}</code>
                         {permission.description && <span className='block text-xs text-neutral-500'>{permission.description}</span>}
+                        {parent && (
+                          <span className='mt-1 block text-xs text-neutral-600'>
+                            This permission cannot be changed as <strong className='font-semibold text-neutral-800'>{parent}</strong> is checked.
+                          </span>
+                        )}
                         {source && <span className='mt-1 inline-block rounded-md bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600'>Also from {source}</span>}
                       </span>
                     </label>
