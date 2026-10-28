@@ -3,10 +3,16 @@ import { findSession, SESSION_COOKIE } from '@/lib/auth';
 import { grants } from '@/lib/permission-nodes';
 import { neon } from '@neondatabase/serverless';
 import { cookies, headers } from 'next/headers';
+import { forbidden, unauthorized } from 'next/navigation';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const hasPermission = (user, node) => Boolean(user?.permissions.some((held) => grants(held, node)));
+/** For pages: shows the 401 page when signed out and the 403 page when `node` isn't held */
+export const requirePermission = (user, node) => {
+  if (!user) unauthorized();
+  if (!hasPermission(user, node)) forbidden();
+};
 
 export const isAdministrator = (user) => user?.priority != null && user.priority === user.top_priority;
 
