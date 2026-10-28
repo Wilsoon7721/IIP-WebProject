@@ -1,5 +1,5 @@
 import DataTable, { BadgeList, DataTableSkeleton } from '@/components/DataTable';
-import { getUser, hasPermission } from '@/lib/permissions';
+import { getUser, requirePermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
@@ -33,7 +33,7 @@ const columns = [
 const PermissionsList = async () => {
   await connection();
   const user = await getUser();
-  if (!hasPermission(user, 'permissions.read')) return <DataTable columns={[]} rows={[]} empty={user ? 'You do not have permission to view permissions.' : 'Sign in to view permissions.'} />;
+  requirePermission(user, 'permissions.read');
 
   const sql = neon(process.env.DATABASE_URL);
   const permissions = await sql`
