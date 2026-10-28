@@ -1,6 +1,10 @@
 import Sidebar from '@/components/Sidebar';
+import { getCurrentUser } from '@/lib/auth';
 import { Poppins } from 'next/font/google';
+import { Suspense } from 'react';
 import './globals.css';
+
+const SessionSidebar = async () => <Sidebar user={await getCurrentUser()} />;
 
 const poppins = Poppins({
   variable: '--font-poppins',
@@ -16,10 +20,14 @@ export const metadata = {
 const RootLayout = ({ children }) => {
   return (
     <html lang='en' className={`${poppins.variable} h-full antialiased`}>
-      <body className={`${poppins.className} min-h-full flex flex-col`}>
-        <Sidebar />
-        <main className='flex flex-1 flex-col lg:pl-64'>
-          <div className='flex w-full flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 lg:py-10 2xl:px-12'>{children}</div>
+      <body className={`${poppins.className} group/body min-h-full flex flex-col`}>
+        <div className='contents group-has-[[data-standalone]]/body:hidden'>
+          <Suspense fallback={<Sidebar pending />}>
+            <SessionSidebar />
+          </Suspense>
+        </div>
+        <main className='flex flex-1 flex-col lg:pl-64 has-[[data-standalone]]:lg:pl-0'>
+          <div className='flex w-full flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 lg:py-10 2xl:px-12 has-[[data-standalone]]:p-0'>{children}</div>
         </main>
       </body>
     </html>

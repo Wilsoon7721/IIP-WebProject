@@ -1,10 +1,10 @@
 'use client';
 
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, KeyRound, LogIn, Menu, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
+import { ChevronDown, KeyRound, LogIn, LogOut, Menu, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
 const NAVIGATION = [
   {
@@ -79,11 +79,25 @@ const Navigation = ({ collapsed, onToggle, onNavigate }) => {
 };
 
 /** Sidebar footer for the signed-in user, or a login prompt when there is none. */
-const UserCard = ({ user, onNavigate }) => {
+const UserCard = ({ user, pending, onNavigate }) => {
   const [copied, setCopied] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const timer = useRef(null);
 
   useEffect(() => () => clearTimeout(timer.current), []);
+
+  if (pending)
+    return (
+      <div className='border-t border-neutral-200 p-3'>
+        <div className='flex items-center gap-3 p-2' aria-hidden='true'>
+          <span className='size-9 shrink-0 animate-pulse rounded-sm bg-neutral-200' />
+          <span className='flex-1 space-y-1.5'>
+            <span className='block h-3 w-24 animate-pulse rounded bg-neutral-200' />
+            <span className='block h-2.5 w-16 animate-pulse rounded bg-neutral-100' />
+          </span>
+        </div>
+      </div>
+    );
 
   if (!user)
     return (
@@ -143,12 +157,25 @@ const UserCard = ({ user, onNavigate }) => {
             )}
           </AnimatePresence>
         </div>
+        <button
+          type='button'
+          disabled={signingOut}
+          onClick={async () => {
+            setSigningOut(true);
+            await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
+            window.location.assign('/login');
+          }}
+          aria-label='Sign out'
+          title='Sign out'
+          className='shrink-0 cursor-pointer rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50'>
+          <LogOut className='size-4' />
+        </button>
       </div>
     </div>
   );
 };
 
-const Sidebar = ({ user = null }) => {
+const Sidebar = ({ user = null, pending = false }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState({});
   const toggleCategory = (label) => setCollapsed((current) => ({ ...current, [label]: !current[label] }));
@@ -167,8 +194,10 @@ const Sidebar = ({ user = null }) => {
         <div className='flex h-16 items-center border-b border-neutral-200 px-5'>
           <Brand />
         </div>
-        <Navigation collapsed={collapsed} onToggle={toggleCategory} />
-        <UserCard user={user} />
+        <Suspense fallback={<nav className='flex-1' />}>
+          <Navigation collapsed={collapsed} onToggle={toggleCategory} />
+        </Suspense>
+        <UserCard user={user} pending={pending} />
       </aside>
 
       <header className='sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-neutral-200 bg-white px-4 lg:hidden'>
@@ -195,8 +224,10 @@ const Sidebar = ({ user = null }) => {
                   <X className='size-5' />
                 </button>
               </div>
-              <Navigation collapsed={collapsed} onToggle={toggleCategory} onNavigate={() => setDrawerOpen(false)} />
-              <UserCard user={user} onNavigate={() => setDrawerOpen(false)} />
+              <Suspense fallback={<nav className='flex-1' />}>
+                <Navigation collapsed={collapsed} onToggle={toggleCategory} onNavigate={() => setDrawerOpen(false)} />
+              </Suspense>
+              <UserCard user={user} pending={pending} onNavigate={() => setDrawerOpen(false)} />
             </motion.aside>
           </div>
         )}
