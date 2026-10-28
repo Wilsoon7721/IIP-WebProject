@@ -1,5 +1,5 @@
 import DataTable, { BadgeList, DataTableSkeleton } from '@/components/DataTable';
-import { registerPermissions } from '@/lib/permissions';
+import { getUser, hasPermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
@@ -16,14 +16,16 @@ const columns = [
 
 const RolesList = async () => {
   await connection();
+  const user = await getUser();
+  if (!hasPermission(user, 'roles.read')) return <DataTable columns={[]} rows={[]} empty={user ? 'You do not have permission to view roles.' : 'Sign in to view roles.'} />;
+
   const sql = neon(process.env.DATABASE_URL);
   const [roles] = await Promise.all([
     sql`
       SELECT r.id, r.name, r.description, r.priority, COALESCE(array_agg(p.action_name ORDER BY p.action_name) FILTER (WHERE p.id IS NOT NULL), '{}') AS permissions,
         (SELECT count(*)::int FROM auth.user_roles ur WHERE ur.role_id = r.id) AS user_count
       FROM auth.roles r LEFT JOIN auth.role_permissions rp ON rp.role_id = r.id LEFT JOIN auth.permissions p ON p.id = rp.permission_id GROUP BY r.id ORDER BY r.priority DESC, r.name
-    `,
-    registerPermissions({ 'roles:read': 'View roles and the permissions they grant', 'roles:write': 'Create, edit and delete roles' })
+    `
   ]);
 
   return <DataTable columns={columns} rows={roles} rowKey={(role) => role.id} empty='No roles yet.' />;

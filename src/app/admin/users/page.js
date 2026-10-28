@@ -1,6 +1,6 @@
 import DataTable, { Badge, BadgeList, DataTableSkeleton } from '@/components/DataTable';
 import { decrypt } from '@/lib/crypto';
-import { registerPermissions } from '@/lib/permissions';
+import { getUser, hasPermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
@@ -27,6 +27,9 @@ const columns = [
 
 const UsersList = async () => {
   await connection();
+  const user = await getUser();
+  if (!hasPermission(user, 'users.read')) return <DataTable columns={[]} rows={[]} empty={user ? 'You do not have permission to view users.' : 'Sign in to view users.'} />;
+
   const sql = neon(process.env.DATABASE_URL);
   const [users] = await Promise.all([
     sql`
@@ -38,16 +41,15 @@ const UsersList = async () => {
       LEFT JOIN auth.roles r ON r.id = ur.role_id
       GROUP BY u.id
       ORDER BY u.created_at DESC
-    `,
-    registerPermissions({ 'users:read': 'View users and their access', 'users:write': 'Create, edit and delete users' })
+    `
   ]);
 
-  const rows = users.map(({ email_ciphertext: ciphertext, email_encrypted_dek: encryptedDek, ...user }) => ({
-    ...user,
-    email: decrypt({ ciphertext, encryptedDek }, `auth.users.email:${user.id}`)
+  const rows = users.map(({ email_ciphertext: ciphertext, email_encrypted_dek: encryptedDek, ...row }) => ({
+    ...row,
+    email: decrypt({ ciphertext, encryptedDek }, `auth.users.email:${row.id}`)
   }));
 
-  return <DataTable columns={columns} rows={rows} rowKey={(user) => user.id} empty='No users yet.' />;
+  return <DataTable columns={columns} rows={rows} rowKey={(row) => row.id} empty='No users yet.' />;
 };
 
 const UsersPage = () => {

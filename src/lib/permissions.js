@@ -1,44 +1,63 @@
+import { findSessionUserId, SESSION_COOKIE } from '@/lib/auth';
 import { neon } from '@neondatabase/serverless';
+import { cookies } from 'next/headers';
 
-const registered = new Map();
+/** Checks for wildcard and nested permissions */
+export const grants = (held, node) =>
+  held === node
+  || held === '*'
+  || (held.endsWith('.*')
+    && (node === held.slice(0, -2) || node.startsWith(held.slice(0, -1))));
 
-/** Upserts a permission node once per server instance, so any section can declare the nodes it guards. */
-export function registerPermission(node, description) {
-  if (!registered.has(node)) {
-    const sql = neon(process.env.DATABASE_URL);
-    const pending = sql`
-      INSERT INTO auth.permissions (action_name, description)
-      VALUES (${node}, ${description})
-      ON CONFLICT (action_name) DO UPDATE SET description = EXCLUDED.description
-      WHERE auth.permissions.description IS DISTINCT FROM EXCLUDED.description
-    `.then(() => node);
-    pending.catch(() => registered.delete(node));
-    registered.set(node, pending);
-  }
+export const hasPermission = (user, node) => Boolean(user?.permissions.some((held) => grants(held, node)));
 
-  return registered.get(node);
-}
+/** Checks if the user's highest role outranks a given priority */
+export const outranks = (user, priority) => (user?.priority ?? -Infinity) > (priority ?? -Infinity);
 
-export function registerPermissions(entries) {
-  return Promise.all(Object.entries(entries).map(([node, description]) => registerPermission(node, description)));
-}
+export const deny = (user) =>
+  Response.json(
+    {
+      error: user
+        ? 'You do not have permission to do that.'
+        : 'Please sign in to continue.'
+    },
+    { status: user ? 403 : 401 }
+  );
 
-/** True when an active user holds the node through an assigned role or a direct grant. */
-export async function hasPermission(userId, node) {
+/** The signed-in active user with their highest role priority and every permission they have */
+export const getUser = async () => {
+  const userId = await findSessionUserId((await cookies()).get(SESSION_COOKIE)?.value);
+  if (!userId) return null;
+
   const sql = neon(process.env.DATABASE_URL);
-  const [row] = await sql`
-    SELECT EXISTS (
-      SELECT 1 FROM auth.users u
-      JOIN auth.permissions p ON p.action_name = ${node}
-      WHERE u.id = ${userId} AND u.is_active AND (
-        EXISTS (SELECT 1 FROM auth.user_permissions up WHERE up.user_id = u.id AND up.permission_id = p.id)
-        OR EXISTS (
-          SELECT 1 FROM auth.user_roles ur
-          JOIN auth.role_permissions rp ON rp.role_id = ur.role_id
-          WHERE ur.user_id = u.id AND rp.permission_id = p.id
-        )
-      )
-    ) AS allowed
-  `;
-  return row.allowed;
-}
+  const [user] =
+    await sql`SELECT u.id, (SELECT max(r.priority) FROM auth.user_roles ur JOIN auth.roles r ON r.id = ur.role_id WHERE ur.user_id = u.id) AS priority, ARRAY( SELECT p.action_name FROM auth.permissions p WHERE p.id IN ( SELECT up.permission_id FROM auth.user_permissions up WHERE up.user_id = u.id UNION SELECT rp.permission_id FROM auth.user_roles ur JOIN auth.role_permissions rp ON rp.role_id = ur.role_id WHERE ur.user_id = u.id ) ) AS permissions FROM auth.users u WHERE u.id = ${userId} AND u.is_active`;
+
+  return user ?? null;
+};
+
+/** A 400/403 response when any role isn't below the user or any permission isn't held by them */
+export const checkGrants = async (user, roleIds, permissionIds) => {
+  const sql = neon(process.env.DATABASE_URL);
+  const [roles, permissions] = await Promise.all([
+    sql`SELECT priority FROM auth.roles WHERE id = ANY(${roleIds}::uuid[])`,
+    sql`SELECT action_name FROM auth.permissions WHERE id = ANY(${permissionIds}::uuid[])`
+  ]);
+  if (roles.length !== new Set(roleIds).size || permissions.length !== new Set(permissionIds).size)
+    return Response.json(
+      { error: 'One or more role or permission ids do not exist' },
+      { status: 400 }
+    );
+  if (!roles.every((role) => outranks(user, role.priority)))
+    return Response.json(
+      { error: 'You can only assign roles below your own priority' },
+      { status: 403 }
+    );
+  if (!permissions.every((permission) => hasPermission(user, permission.action_name)))
+    return Response.json(
+      { error: 'You can only grant permissions you hold yourself' },
+      { status: 403 }
+    );
+
+  return null;
+};
