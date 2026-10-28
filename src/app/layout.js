@@ -19,7 +19,7 @@ const RootLayout = ({ children }) => {
       <body className={`${poppins.className} min-h-full flex flex-col`}>
         <Sidebar />
         <main className='flex flex-1 flex-col lg:pl-64'>
-          <div className='mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 lg:py-10'>{children}</div>
+          <div className='flex w-full flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 lg:py-10 2xl:px-12'>{children}</div>
         </main>
       </body>
     </html>
