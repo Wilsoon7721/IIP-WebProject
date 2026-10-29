@@ -47,7 +47,8 @@ const toMatcher = (pattern) => {
     .replace(/\u0000/g, '(?:.*/)?')
     .replace(/\u0001/g, '(?:/.*)?')
     .replace(/\u0002/g, '.*');
-  return new RegExp(`^${anchored ? '' : '(?:.*/)?'}${body}${directory ? '/.*' : '(?:/.*)?'}$`);
+  const direct = pattern.endsWith('/*');
+  return new RegExp(`^${anchored ? '' : '(?:.*/)?'}${body}${directory ? '/.*' : direct ? '' : '(?:/.*)?'}$`);
 };
 
 const parseCodeowners = (text) =>
