@@ -41,13 +41,28 @@ To check for lint and formatting problems without changing files, run `npx wlint
 
 4. CI must pass before merging:
 
-   | Check              | What it verifies                         |
-   | ------------------ | ---------------------------------------- |
-   | **Lint & format**  | `wlint --check` passes                   |
-   | **Secret scan**    | No secrets in the commits, via gitleaks  |
-   | **Type check**     | `tsc --noEmit` passes                    |
-   | **Build**          | `next build` succeeds                    |
-   | **Check PR title** | The PR title follows the semantic format |
+   | Check              | What it verifies                                                |
+   | ------------------ | --------------------------------------------------------------- |
+   | **Lint & format**  | `wlint --check` passes                                          |
+   | **Secret scan**    | No secrets in the commits, via gitleaks                         |
+   | **Type check**     | `tsc --noEmit` passes                                           |
+   | **Build**          | `next build` succeeds                                           |
+   | **Check PR title** | The PR title follows the semantic format                        |
+   | **Code owners**    | Each changed file is yours or approved by its owner (see below) |
+
+## Code owners
+
+[`.github/CODEOWNERS`](.github/CODEOWNERS) lists who owns each part of the codebase. The **Code owners** check reads it from `main`, so a change to it only takes effect once it's merged.
+
+- **Your own areas merge without waiting.** A file is cleared when you own it and wrote every commit in the PR, or when one of its owners approves your latest commit.
+- **Everything else needs a second person.** Files nobody owns, and anything under `.github/`, need an approval from another collaborator. `@Wilsoon7721` is requested by default.
+- **Reviewers are requested for you.** The check asks each file's owners to review, and keeps one comment on the PR listing which files are waiting on whom. It's edited on every push and review, rather than adding new comments.
+
+### Keeping CODEOWNERS up to date
+
+- **Claim a new area in the PR that creates it.** Add its folders under a `#` heading for the feature, one path per line, aligned like the existing entries. That PR needs one review, since you don't own the area until it's merged.
+- **Only claim what belongs to you alone.** Shared pieces stay unowned so changes to them always get a second pair of eyes: components and helpers others use (`src/components/`, shared `src/lib/` files), layouts, config, `package.json`, `schema.sql` and `.github/`.
+- **Don't edit other people's entries** without asking them. When work changes hands, move the lines rather than adding a second owner.
 
 ## Other Information
 

@@ -64,6 +64,15 @@ It should be pretty standard already, never commit `.env` or `.env.*` files (the
 - A Husky `pre-commit` hook runs `gitleaks` on staged changes when it's installed (it's skipped otherwise), then `wlint` on staged files through lint-staged. CI's secret scan is the enforced check.
 - CI (`.github/workflows/ci.yml`) runs lint and format, secret scan, type check, and build. `semantic-pr.yml` checks the PR title. All must pass.
 
+## Code owners
+
+`.github/CODEOWNERS` assigns paths to individual GitHub users. The **Code owners** check (`.github/workflows/code-owners.yml`) lets owners merge changes to their own paths and requests reviews for everything else, so keeping the file accurate matters.
+
+- When the user asks you to create a new section or feature that belongs to them, add its paths to `CODEOWNERS` in the same change, under the user's GitHub handle. Follow the existing format: a `#` heading per feature and aligned columns. Ask for their handle if you don't know it.
+- Never claim shared components or sections that don't exclusively belong to the user. This includes shared UI in `src/components/`, `src/lib/` helpers that other sections use, layouts, config files, `package.json`, `schema.sql` and anything under `.github/`. If you aren't sure whether something is shared, leave it unowned and ask.
+- Don't remove or reassign other people's entries unless the user explicitly asks you to.
+- Don't loosen the check itself (`.github/scripts/code-owners.mjs`), such as its fallback reviewers or guarded paths, unless the user asks.
+
 ## Dependencies
 
 - Dependabot (`.github/dependabot.yml`) applies a 3-day cooldown to new releases before raising update PRs.
