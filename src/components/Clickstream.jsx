@@ -13,7 +13,8 @@ let lastPageView = null;
 let inflight = null;
 
 const MAX_BODY_BYTES = 65_536;
-const retryable = (status) => status === 0 || status === 401 || status === 429 || status >= 500;
+const retryable = (status) => status === 0 || status === 429 || status >= 500;
+let retryDelay = 0;
 
 /** Excessive batches are halved until they fit, rejections are dropped so newer events can be sent */
 const drain = async () => {
@@ -31,7 +32,12 @@ const drain = async () => {
     if (status === 413 && batch.length > 1) {
       size = Math.ceil(batch.length / 2);
       queue.unshift(...batch);
-    } else if (retryable(status)) return queue.unshift(...batch);
+    } else if (retryable(status)) {
+      queue.unshift(...batch);
+      retryDelay = Math.min((retryDelay || 2500) * 2, 60_000);
+      timer ??= setTimeout(flush, retryDelay);
+      return;
+    } else if (status < 300) retryDelay = 0;
   }
 };
 
@@ -93,7 +99,7 @@ const Clickstream = () => {
       const text = element.closest('[data-private]') ? '' : (tag === 'input' ? element.closest('label') : element)?.innerText;
       track('CLICK', {
         target: element.dataset.track ?? (text?.trim().replace(/\s+/g, ' ').slice(0, 100) || tag),
-        metadata: { element: tag, ...(tag === 'a' && { href: element.getAttribute('href') }), ...(tag === 'input' && { checked: element.checked }) }
+        metadata: { element: tag, ...(tag === 'a' && { href: element.getAttribute('href')?.split(/[?#]/, 1)[0] }), ...(tag === 'input' && { checked: element.checked }) }
       });
     };
     const onHide = () => document.visibilityState === 'hidden' && flush();

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 
 /** Failures allowed per 15-minute window before a 15-minute lockout. */
 const LIMITS = { email: 5, ip: 20 };
+const ATTEMPTS_PER_IP = 30;
 
 const invalid = () => Response.json({ error: 'Invalid email or password' }, { status: 401 });
 
@@ -21,19 +22,28 @@ export async function POST(request) {
   // First X-Forwarded-For hop is set by the hosting platform; without one, all clients share a bucket.
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || request.headers.get('x-real-ip') || 'unknown';
   const keys = { email: `email:${blindIndex(email, 'auth.ratelimiter.email')}`, ip: `ip:${blindIndex(ip, 'auth.ratelimiter.ip')}` };
+  const attemptsKey = `attempts:${blindIndex(ip, 'auth.ratelimiter.ip')}`;
   const sql = neon(process.env.DATABASE_URL);
 
   // Attempts on one email within a rate-limit window share an auth.login flow, kept on its ratelimiter row.
-  const [{ locked, flow_id: flowId }] = await sql`
-    WITH prev AS (SELECT flow_id, window_started_at > now() - interval '15 minutes' AS live FROM auth.ratelimiter WHERE key = ${keys.email}),
+  const [{ throttled, locked, flow_id: flowId }] = await sql`
+    WITH attempt AS (
+      INSERT INTO auth.ratelimiter AS t (key) VALUES (${attemptsKey})
+      ON CONFLICT (key) DO UPDATE SET
+        failures = CASE WHEN t.window_started_at <= now() - interval '15 minutes' THEN 1 ELSE t.failures + 1 END,
+        window_started_at = CASE WHEN t.window_started_at <= now() - interval '15 minutes' THEN now() ELSE t.window_started_at END
+      RETURNING failures > ${ATTEMPTS_PER_IP} AS throttled
+    ),
+    prev AS (SELECT flow_id, window_started_at > now() - interval '15 minutes' AS live FROM auth.ratelimiter WHERE key = ${keys.email}),
     stale AS (UPDATE observatory.flows SET status = 'abandoned', ended_at = now() WHERE status = 'open' AND id = (SELECT flow_id FROM prev WHERE NOT live)),
     fresh AS (
       INSERT INTO observatory.flows (id, type, origin) SELECT ${randomUUID()}, 'auth.login', 'server'
-      WHERE NOT EXISTS (SELECT 1 FROM prev WHERE live AND flow_id IS NOT NULL) RETURNING id
+      WHERE NOT EXISTS (SELECT 1 FROM prev WHERE live AND flow_id IS NOT NULL) AND NOT (SELECT throttled FROM attempt) RETURNING id
     )
-    SELECT EXISTS (SELECT 1 FROM auth.ratelimiter WHERE key IN (${keys.email}, ${keys.ip}) AND locked_until > now()) AS locked,
+    SELECT (SELECT throttled FROM attempt) AS throttled, EXISTS (SELECT 1 FROM auth.ratelimiter WHERE key IN (${keys.email}, ${keys.ip}) AND locked_until > now()) AS locked,
       COALESCE((SELECT id FROM fresh), (SELECT flow_id FROM prev)) AS flow_id
   `;
+  if (throttled) return Response.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, { status: 429 });
   if (locked) {
     await sql.transaction([logAudit(sql, { flowId, action: 'LOGIN_BLOCKED', outcome: 'denied' }), endFlow(sql, flowId, 'failed')]);
     return Response.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, { status: 429 });

@@ -5,17 +5,20 @@ import { neon } from '@neondatabase/serverless';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const notFound = () => Response.json({ error: 'Role not found' }, { status: 404 });
 
-/** The role's fields and permission ids, whether it's the only top-priority role, and the highest priority below it. */
+/** The role's fields and permission ids, the highest priority among other roles, and whether active users hold this role or that top priority */
 const findRole = async (sql, id) => {
   const [role] = await sql`
     SELECT r.id, r.name, r.description, r.priority, ARRAY(SELECT rp.permission_id FROM auth.role_permissions rp WHERE rp.role_id = r.id) AS permission_ids,
-      r.priority = (SELECT max(priority) FROM auth.roles) AND NOT EXISTS (SELECT 1 FROM auth.roles o WHERE o.id <> r.id AND o.priority = r.priority) AS sole_top,
-      (SELECT max(o.priority) FROM auth.roles o WHERE o.id <> r.id) AS next_priority
-    FROM auth.roles r
+      others.top AS others_top,
+      EXISTS (SELECT 1 FROM auth.user_roles ur JOIN auth.users u ON u.id = ur.user_id WHERE ur.role_id = r.id AND u.is_active) AS held,
+      EXISTS (SELECT 1 FROM auth.user_roles ur JOIN auth.roles o ON o.id = ur.role_id JOIN auth.users u ON u.id = ur.user_id WHERE o.id <> r.id AND o.priority = others.top AND u.is_active) AS others_top_held
+    FROM auth.roles r, LATERAL (SELECT max(o.priority) AS top FROM auth.roles o WHERE o.id <> r.id) others
     WHERE r.id = ${id}
   `;
   return role;
 };
+
+const keepsAdministrator = (role, priority) => (priority !== null && (role.others_top === null || priority >= role.others_top) && role.held) || (role.others_top !== null && (priority === null || role.others_top >= priority) && role.others_top_held);
 
 export const GET = async (_request, { params }) => {
   const { id } = await params;
@@ -61,8 +64,8 @@ export const PATCH = async (request, { params }) => {
   if (!role) return notFound();
   if (!outranks(user, role.priority)) return deny(user, { type: 'roles.update', resource: { table: 'auth.roles', id }, error: 'You can only edit roles below your own priority' });
   if (priority !== undefined && !outranks(user, priority)) return deny(user, { type: 'roles.update', resource: { table: 'auth.roles', id }, error: 'Priority must be below your own' });
-  if (priority !== undefined && role.sole_top && role.next_priority !== null && priority < role.next_priority)
-    return Response.json({ error: `The Administrator role must keep the highest priority; it can't go below ${role.next_priority}` }, { status: 409 });
+  if (priority !== undefined && keepsAdministrator(role, role.priority) && !keepsAdministrator(role, priority))
+    return Response.json({ error: `No active user would hold the top priority, so this role can't go below ${role.others_top}` }, { status: 409 });
 
   const uniquePermissionIds = [...new Set(permissionIds ?? [])];
   const permissions = await sql`SELECT id, action_name FROM auth.permissions WHERE id = ANY(${uniquePermissionIds}::uuid[])`;
@@ -108,7 +111,7 @@ export const DELETE = async (_request, { params }) => {
   if (!hasPermission(user, 'roles.delete')) return deny(user, { permission: 'roles.delete', resource: { table: 'auth.roles', id } });
   if (!role) return notFound();
   if (!outranks(user, role.priority)) return deny(user, { type: 'roles.delete', resource: { table: 'auth.roles', id }, error: 'You can only delete roles below your own priority' });
-  if (role.sole_top) return Response.json({ error: 'The Administrator role is the only top-priority role and cannot be deleted' }, { status: 409 });
+  if (keepsAdministrator(role, role.priority) && !keepsAdministrator(role, null)) return Response.json({ error: 'No active user would hold the top priority without this role, so it cannot be deleted' }, { status: 409 });
 
   await sql.transaction([
     sql`DELETE FROM auth.roles WHERE id = ${id}`,

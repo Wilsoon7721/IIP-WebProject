@@ -179,7 +179,7 @@ const UserCard = ({ user, pending, onNavigate }) => {
           disabled={signingOut}
           onClick={async () => {
             setSigningOut(true);
-            await flush();
+            await Promise.race([flush(), new Promise((resolve) => setTimeout(resolve, 3000))]);
             const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
             if (!response?.ok) return setSigningOut(false);
 
