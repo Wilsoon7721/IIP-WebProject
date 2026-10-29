@@ -6,6 +6,7 @@ const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS']
 const GUARDED = [/^\.github\//, /^(docs\/)?CODEOWNERS$/];
 const WRITE = new Set(['admin', 'maintain', 'write']);
 const FALLBACK_REVIEWERS = ['wilsoon7721'];
+const TRUSTED_BOTS = ['coderabbitai[bot]'];
 const MARKER = '<!-- code-owners -->';
 
 const { GITHUB_TOKEN, GITHUB_REPOSITORY, PR_NUMBER, HEAD_SHA, RUN_URL, DRY_RUN, GITHUB_STEP_SUMMARY } = process.env;
@@ -109,7 +110,13 @@ for (const review of reviews) {
 }
 const approvers = new Set();
 const blockers = new Set();
+const botApprovers = new Set();
 for (const [login, review] of latest) {
+  if (review.user.type === 'Bot' && TRUSTED_BOTS.includes(login)) {
+    if (review.state === 'APPROVED' && review.commit_id === head) botApprovers.add(login);
+
+    continue;
+  }
   if (login === author || !(await canWrite(login))) continue;
   if (review.state === 'APPROVED' && review.commit_id === head) approvers.add(login);
   if (review.state === 'CHANGES_REQUESTED') blockers.add(login);
@@ -130,9 +137,13 @@ const results = paths.map((path) => {
   if (approvedBy.length) return { path, owners, pass: true, reason: `approved by ${mention([approvedBy[0]])}` };
   if (others.length) return { path, owners, pass: false, reason: `needs approval from ${mention(others)}`, reviewers: others };
 
+  const botEligible = !guarded && !owners.length;
+  if (botEligible && botApprovers.size) return { path, owners, pass: true, reason: `approved by ${mention([...botApprovers])}` };
+
   const fallback = FALLBACK_REVIEWERS.filter((login) => login !== author);
   const why = guarded ? 'workflow and ownership files' : owners.length ? 'other people committed to this PR' : 'no owner in CODEOWNERS';
-  return { path, owners, pass: false, reason: `${why}; needs approval from ${fallback.length ? mention(fallback) : 'another collaborator'}`, reviewers: fallback };
+  const who = `${fallback.length ? mention(fallback) : 'another collaborator'}${botEligible ? ' or CodeRabbit' : ''}`;
+  return { path, owners, pass: false, botEligible, reason: `${why}; needs approval from ${who}`, reviewers: fallback };
 });
 
 const failing = results.filter((result) => !result.pass);
@@ -145,7 +156,7 @@ const toRequest = [...new Set(failing.flatMap((result) => result.reviewers))].fi
 
 const byReviewer = new Map();
 for (const result of failing) {
-  const key = result.blocked ? `Changes requested by ${mention(result.reviewers)}` : result.reviewers.length ? `Needs approval from ${mention(result.reviewers)}` : 'Needs approval from another collaborator';
+  const key = result.blocked ? `Changes requested by ${mention(result.reviewers)}` : `Needs approval from ${result.reviewers.length ? mention(result.reviewers) : 'another collaborator'}${result.botEligible ? ' or CodeRabbit' : ''}`;
   byReviewer.set(key, [...(byReviewer.get(key) ?? []), result.path]);
 }
 
@@ -156,7 +167,7 @@ const body = [
   '',
   failing.length
     ? [...byReviewer].map(([heading, files]) => `**${heading}**\n${files.map((file) => `- \`${file}\``).join('\n')}`).join('\n\n')
-    : 'Every changed file is owned by the author or approved by an owner. This PR can merge once the other checks pass.',
+    : 'Every changed file is owned by the author or approved by a reviewer. This PR can merge once the other checks pass.',
   '',
   authorWroteEverything ? '' : '> Some commits in this PR are by other people, so ownership alone does not clear files.\n',
   `<details><summary>All ${results.length} files</summary>\n\n${table.join('\n')}\n\n</details>`,
