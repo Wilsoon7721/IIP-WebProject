@@ -55,7 +55,7 @@ To check for lint and formatting problems without changing files, run `npx wlint
 [`.github/CODEOWNERS`](.github/CODEOWNERS) lists who owns each part of the codebase. The **Code owners** check reads it from `main`, so a change to it only takes effect once it's merged.
 
 - **Your own areas merge without waiting.** A file is cleared when you own it and wrote every commit in the PR, or when one of its owners approves your latest commit.
-- **Everything else needs a second person.** Files nobody owns, and anything under `.github/`, need an approval from another collaborator. `@Wilsoon7721` is requested by default.
+- **Everything else needs a second reviewer.** Files nobody owns need an approval from another collaborator or from CodeRabbit; `@Wilsoon7721` is requested by default. Files someone else owns, and anything under `.github/`, always need a person.
 - **Reviewers are requested for you.** The check asks each file's owners to review, and keeps one comment on the PR listing which files are waiting on whom. It's edited on every push and review, rather than adding new comments.
 
 ### Keeping CODEOWNERS up to date
