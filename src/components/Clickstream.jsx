@@ -15,7 +15,7 @@ let inflight = null;
 const drain = async () => {
   while (queue.length) {
     const batch = queue.splice(0, 100);
-    const sent = await fetch('/api/clickstream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: batch }), keepalive: true }).then(() => true, () => false);
+    const sent = await fetch('/api/clickstream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: batch }), keepalive: true }).then((response) => response.ok, () => false);
     if (!sent) return queue.unshift(...batch);
   }
 };
