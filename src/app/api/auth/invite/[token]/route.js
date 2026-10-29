@@ -1,10 +1,13 @@
 import { endFlow, logAudit } from '@/lib/audit';
 import { createSession, hashPassword, hashToken, PASSWORD_MAX_LENGTH } from '@/lib/auth';
-import { decrypt } from '@/lib/crypto';
+import { blindIndex, decrypt } from '@/lib/crypto';
 import { neon } from '@neondatabase/serverless';
 
 const PASSWORD_MIN_LENGTH = 12;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+// Per 15 minute limits
+const LIMITS = { invite: 5, ip: 10 };
 
 const expired = () => Response.json({ error: 'This invite link is invalid or has expired' }, { status: 410 });
 
@@ -38,10 +41,34 @@ export async function POST(request, { params }) {
   if (password !== body.confirmPassword) return Response.json({ error: 'Passwords do not match' }, { status: 400 });
   if (!TOKEN.test(token)) return expired();
 
-  // Only hash once the token is usable since Argon2 is expensive
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || request.headers.get('x-real-ip') || 'unknown';
+  const keys = { invite: `invite:${hashToken(token)}`, ip: `invite-ip:${blindIndex(ip, 'auth.ratelimiter.invite-ip')}` };
   const sql = neon(process.env.DATABASE_URL);
-  const [usable] = await sql`SELECT 1 FROM auth.user_invites i JOIN auth.users u ON u.id = i.user_id WHERE i.token_hash = ${hashToken(token)} AND i.used_at IS NULL AND i.expires_at > now() AND COALESCE(u.password_hash, '') = '' AND u.is_active`;
-  if (!usable) return expired();
+
+  const [attempt] = await sql`
+    WITH ip AS (
+      INSERT INTO auth.ratelimiter AS t (key) VALUES (${keys.ip})
+      ON CONFLICT (key) DO UPDATE SET
+        failures = CASE WHEN t.window_started_at <= now() - interval '15 minutes' THEN 1 ELSE t.failures + 1 END,
+        window_started_at = CASE WHEN t.window_started_at <= now() - interval '15 minutes' THEN now() ELSE t.window_started_at END
+      RETURNING failures
+    ),
+    usable AS (
+      SELECT 1 FROM auth.user_invites i JOIN auth.users u ON u.id = i.user_id
+      WHERE i.token_hash = ${hashToken(token)} AND i.used_at IS NULL AND i.expires_at > now() AND COALESCE(u.password_hash, '') = '' AND u.is_active
+    ),
+    invite AS (
+      INSERT INTO auth.ratelimiter AS t (key) SELECT ${keys.invite}
+      WHERE EXISTS (SELECT 1 FROM usable) AND (SELECT failures FROM ip) <= ${LIMITS.ip}
+      ON CONFLICT (key) DO UPDATE SET
+        failures = CASE WHEN t.window_started_at <= now() - interval '15 minutes' THEN 1 ELSE t.failures + 1 END,
+        window_started_at = CASE WHEN t.window_started_at <= now() - interval '15 minutes' THEN now() ELSE t.window_started_at END
+      RETURNING failures
+    )
+    SELECT (SELECT failures FROM ip) AS ip, (SELECT failures FROM invite) AS invite, EXISTS (SELECT 1 FROM usable) AS usable
+  `;
+  if (attempt.ip > LIMITS.ip || attempt.invite > LIMITS.invite) return Response.json({ error: 'Too many attempts. Try again in 15 minutes.' }, { status: 429 });
+  if (!attempt.usable) return expired();
 
   const passwordHash = await hashPassword(password);
   const [user] = await sql`
@@ -60,6 +87,7 @@ export async function POST(request, { params }) {
   if (user.flow_id)
     await sql.transaction([logAudit(sql, { flowId: user.flow_id, action: 'INVITE_ACCEPTED', userId: user.id, resource: { table: 'auth.users', id: user.id }, diff: { name: { redacted: true } } }), endFlow(sql, user.flow_id, 'succeeded')]);
 
+  await sql`DELETE FROM auth.ratelimiter WHERE key = ${keys.invite}`;
   await createSession(user.id, { parentFlowId: user.flow_id });
   return Response.json({ ok: true });
 }
