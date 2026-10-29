@@ -21,19 +21,22 @@ export const logAudit = (sql, { flowId, action, userId = null, resource = null, 
   `;
 };
 
-/** A finished single-event flow for an admin action, nested under the user's dialog flow or else their session flow. */
+/** A finished single-event flow for an admin action, nested under the user's dialog flow or else their session flow */
 export const auditAction = (sql, user, { type, action, resource, diff, status = 'succeeded', outcome = 'success' }) => {
   const flow = startFlow(sql, type, { userId: user.id, parentFlowId: user.parent_flow_id ?? null, status });
   return [flow.query, logAudit(sql, { flowId: flow.id, action, outcome, userId: user.id, resource, diff })];
 };
 
-/** Expires sessions, abandons flows that can no longer finish and drops old clickstream; run after each login */
+/** Drops rate-limiter rows whose window and lockout have both ended */
+export const sweepRatelimiter = (sql) => sql`DELETE FROM auth.ratelimiter WHERE window_started_at <= now() - interval '15 minutes' AND (locked_until IS NULL OR locked_until <= now())`;
+
+/** Expires sessions and rate limits, abandons flows that can no longer finish and drops old clickstream; run after each login */
 export const sweepObservatory = (sql) =>
   sql.transaction([
     sql`DELETE FROM auth.sessions WHERE expires_at <= now()`,
+    sweepRatelimiter(sql),
     sql`
-      UPDATE observatory.flows f SET status = 'abandoned', ended_at = now()
-      WHERE f.status = 'open' AND CASE f.type
+      UPDATE observatory.flows f SET status = 'abandoned', ended_at = now() WHERE f.status = 'open' AND CASE f.type
         WHEN 'auth.session' THEN NOT EXISTS (SELECT 1 FROM auth.sessions s WHERE s.flow_id = f.id AND s.expires_at > now())
         WHEN 'users.invite' THEN NOT EXISTS (SELECT 1 FROM auth.user_invites i WHERE i.flow_id = f.id AND i.used_at IS NULL AND i.expires_at > now())
         ELSE f.started_at < now() - interval '1 day'

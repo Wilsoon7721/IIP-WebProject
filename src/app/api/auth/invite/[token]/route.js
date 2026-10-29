@@ -1,7 +1,8 @@
-import { endFlow, logAudit } from '@/lib/audit';
+import { endFlow, logAudit, sweepRatelimiter } from '@/lib/audit';
 import { createSession, hashPassword, hashToken, PASSWORD_MAX_LENGTH } from '@/lib/auth';
 import { blindIndex, decrypt } from '@/lib/crypto';
 import { neon } from '@neondatabase/serverless';
+import { after } from 'next/server';
 
 const PASSWORD_MIN_LENGTH = 12;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -67,6 +68,8 @@ export async function POST(request, { params }) {
     )
     SELECT (SELECT failures FROM ip) AS ip, (SELECT failures FROM invite) AS invite, EXISTS (SELECT 1 FROM usable) AS usable
   `;
+
+  if (attempt.ip === 1) after(() => sweepRatelimiter(sql).catch((error) => console.error('Rate limiter sweep failed:', error)));
   if (attempt.ip > LIMITS.ip || attempt.invite > LIMITS.invite) return Response.json({ error: 'Too many attempts. Try again in 15 minutes.' }, { status: 429 });
   if (!attempt.usable) return expired();
 

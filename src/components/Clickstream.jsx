@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { usePathname } from 'next/navigation';
-import { useEffect } from 'react';
+import { usePathname } from "next/navigation";
+import { useEffect } from "react";
 
 const UNTRACKED = /^\/(login|invite)(\/|$)/;
 const CLICKABLE = 'a, button, summary, [role="button"], input[type="checkbox"], input[type="radio"]';
@@ -12,15 +12,31 @@ let lastPageView = null;
 
 let inflight = null;
 
+const MAX_BODY_BYTES = 65_536;
+const retryable = (status) => status === 0 || status === 401 || status === 429 || status >= 500;
+
+/** Excessive batches are halved until they fit, rejections are dropped so newer events can be sent */
 const drain = async () => {
+  let size = 100;
   while (queue.length) {
-    const batch = queue.splice(0, 100);
-    const sent = await fetch('/api/clickstream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: batch }), keepalive: true }).then((response) => response.ok, () => false);
-    if (!sent) return queue.unshift(...batch);
+    const batch = queue.splice(0, size);
+    const body = JSON.stringify({ events: batch });
+    const status =
+      new Blob([body]).size > MAX_BODY_BYTES
+        ? 413
+        : await fetch("/api/clickstream", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).then(
+            (response) => response.status,
+            () => 0,
+          );
+
+    if (status === 413 && batch.length > 1) {
+      size = Math.ceil(batch.length / 2);
+      queue.unshift(...batch);
+    } else if (retryable(status)) return queue.unshift(...batch);
   }
 };
 
-/** Sends queued events now; calls share one in-flight drain so batches arrive in order */
+/** Sends queued events now */
 export const flush = () => {
   clearTimeout(timer);
   timer = null;
@@ -39,9 +55,9 @@ export const track = (type, { target = null, metadata = null, flowId = flows.at(
 /** The open client flow, sent as X-Flow-ID so server flows can use the same ID */
 export const currentFlowId = () => flows.at(-1)?.id ?? null;
 export const openFlow = (type) => {
-  const flow = { id: crypto.randomUUID(), status: 'abandoned' };
+  const flow = { id: crypto.randomUUID(), status: "abandoned" };
   flows.push(flow);
-  track('FLOW_START', { metadata: { flow_type: type } });
+  track("FLOW_START", { metadata: { flow_type: type } });
   return flow.id;
 };
 
@@ -53,7 +69,7 @@ export const closeFlow = (id) => {
   const index = flows.findIndex((flow) => flow.id === id);
   if (index === -1) return;
 
-  track('FLOW_END', { flowId: id, metadata: { status: flows[index].status } });
+  track("FLOW_END", { flowId: id, metadata: { status: flows[index].status } });
   flows.splice(index, 1);
 };
 
@@ -62,11 +78,11 @@ const Clickstream = () => {
   const pathname = usePathname();
 
   useEffect(() => {
-    // Strict Mode runs effects twice in development; a refresh keeps the same path
+    // React strict mode guard
     if (pathname === lastPageView) return;
 
     lastPageView = pathname;
-    track('PAGE_VIEW');
+    track("PAGE_VIEW");
   }, [pathname]);
 
   useEffect(() => {
@@ -75,19 +91,19 @@ const Clickstream = () => {
       if (!element) return;
 
       const tag = element.tagName.toLowerCase();
-      const text = element.closest('[data-private]') ? '' : (tag === 'input' ? element.closest('label') : element)?.innerText;
-      track('CLICK', {
-        target: element.dataset.track ?? (text?.trim().replace(/\s+/g, ' ').slice(0, 100) || tag),
-        metadata: { element: tag, ...(tag === 'a' && { href: element.getAttribute('href') }), ...(tag === 'input' && { checked: element.checked }) }
+      const text = element.closest("[data-private]") ? "" : (tag === "input" ? element.closest("label") : element)?.innerText;
+      track("CLICK", {
+        target: element.dataset.track ?? (text?.trim().replace(/\s+/g, " ").slice(0, 100) || tag),
+        metadata: { element: tag, ...(tag === "a" && { href: element.getAttribute("href") }), ...(tag === "input" && { checked: element.checked }) },
       });
     };
-    const onHide = () => document.visibilityState === 'hidden' && flush();
+    const onHide = () => document.visibilityState === "hidden" && flush();
 
-    document.addEventListener('click', onClick, true);
-    document.addEventListener('visibilitychange', onHide);
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("visibilitychange", onHide);
     return () => {
-      document.removeEventListener('click', onClick, true);
-      document.removeEventListener('visibilitychange', onHide);
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("visibilitychange", onHide);
     };
   }, []);
 
