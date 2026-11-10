@@ -12,7 +12,7 @@ export const formatDuration = (from, to) => {
 };
 
 /** `ROLE_CREATED` will read as "Role created" */
-export const actionLabel = (action) => action.charAt(0) + action.slice(1).toLowerCase().replaceAll('_', ' ');
+export const actionLabel = (action) => (action.charAt(0) + action.slice(1).toLowerCase().replaceAll('_', ' ')).replace(/\berp\b/, 'ERP');
 
 /** The actor's current name; a deleted user keeps their id, since audit rows don't follow user deletion */
 export const ActorName = ({ name, id }) => {
