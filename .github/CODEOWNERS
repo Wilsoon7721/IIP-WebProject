@@ -18,3 +18,7 @@
 /src/lib/audit.js                @Wilsoon7721
 /src/components/Clickstream.jsx  @Wilsoon7721
 /src/components/Observatory.jsx  @Wilsoon7721
+
+# Exception Reports
+/src/app/admin/exception-reports/ @Wilsoon7721
+/src/app/api/reports/           @Wilsoon7721

@@ -18,7 +18,10 @@ export const PERMISSIONS = {
   'permissions.read': 'View registered permissions',
   'permissions.write': 'Register, edit and delete permissions',
   'observatory.audit_logs': 'View audit logs and the flows they belong to',
-  'observatory.clickstream': 'View the page views and clicks recorded inside flows'
+  'observatory.clickstream': 'View the page views and clicks recorded inside flows',
+  'reports.read': 'View exception reports and their orders',
+  'reports.review': 'Upload order documents and run checks',
+  'reports.approve': 'Accept exceptions and clear orders for the ERP'
 };
 
 /** `a.b.*` grants `a.b` and everything under it, and `*` grants every node. */
