@@ -169,6 +169,7 @@ const FlowDetail = async ({ params }) => {
           WHEN 'auth.permissions' THEN (SELECT p.action_name FROM auth.permissions p WHERE p.id = a.resource_id)
           WHEN 'reports.orders' THEN (SELECT 'PO ' || o.po_number FROM reports.orders o WHERE o.id = a.resource_id)
           WHEN 'reports.exceptions' THEN (SELECT 'PO ' || o.po_number FROM reports.exceptions e JOIN reports.orders o ON o.id = e.order_id WHERE e.id = a.resource_id)
+          WHEN 'reports.uploads' THEN (SELECT u.file_name FROM reports.uploads u WHERE u.id = a.resource_id)
         END AS resource_name
       FROM observatory.audit_logs a LEFT JOIN auth.users actor ON actor.id = a.user_id
       WHERE a.flow_id = ANY(${ids}::uuid[]) ORDER BY a.seq
