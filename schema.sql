@@ -237,6 +237,8 @@ CREATE TABLE reports.uploads (
     textract_job_id VARCHAR(64),
     page_count INTEGER,
     read_at TIMESTAMP WITH TIME ZONE,
+    has_text BOOLEAN,
+    reading JSONB,
     document_id UUID REFERENCES reports.documents(id) ON DELETE SET NULL
 );
 

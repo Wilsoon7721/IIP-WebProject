@@ -1,4 +1,5 @@
 import { documentPrefix, storage, withAwsSession } from '@/app/admin/exception-reports/modules/aws';
+import { readLocally } from '@/app/admin/exception-reports/modules/reading';
 import { endFlow, logAudit } from '@/lib/audit';
 import { deny, getUser, hasPermission } from '@/lib/permissions';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
@@ -51,17 +52,20 @@ export const POST = async (request) => {
   const fileName = file.name.slice(0, 255);
   const resource = { table: 'reports.uploads', id };
   const sql = neon(process.env.DATABASE_URL);
+  const aliases = await sql`SELECT alias, grade FROM reports.item_aliases`;
+  const reading = readLocally(extension, body, { kind, aliases });
+  const hasText = extension === 'pdf' ? body.includes('/Font') : type.readable ? false : null;
   return withAwsSession(sql, user, { type: 'reports.upload', prefix: documentPrefix(id), resource }, async ({ flowId, s3 }) => {
     await s3.send(new PutObjectCommand({ Bucket: storage.bucket, Key: key, Body: body, ContentType: type.mime }));
     const readStatus = type.readable ? 'PENDING' : 'NOT_NEEDED';
     await sql.transaction([
       sql`
-        INSERT INTO reports.uploads (id, kind, file_name, content_type, size_bytes, storage_key, uploaded_by, upload_flow_id, read_status)
-        VALUES (${id}, ${kind}, ${fileName}, ${type.mime}, ${file.size}, ${key}, ${user.id}, ${flowId}, ${readStatus})
+        INSERT INTO reports.uploads (id, kind, file_name, content_type, size_bytes, storage_key, uploaded_by, upload_flow_id, read_status, has_text, reading)
+        VALUES (${id}, ${kind}, ${fileName}, ${type.mime}, ${file.size}, ${key}, ${user.id}, ${flowId}, ${readStatus}, ${hasText}, ${reading && JSON.stringify(reading)}::jsonb)
       `,
       logAudit(sql, { flowId, action: 'DOCUMENT_UPLOADED', userId: user.id, resource, diff: { kind: { to: kind }, file_name: { to: fileName }, size_bytes: { to: file.size } } }),
       endFlow(sql, flowId, 'succeeded')
     ]);
-    return Response.json({ id, readStatus }, { status: 201 });
+    return Response.json({ id, readStatus, reading }, { status: 201 });
   }).catch(() => Response.json({ error: "The file couldn't be stored. Please try again." }, { status: 502 }));
 };
