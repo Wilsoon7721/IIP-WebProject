@@ -9,7 +9,8 @@ import { connection } from 'next/server';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINK_SECONDS = 300;
 
-export const GET = async (_request, { params }) => {
+/** Redirects to a 5-minute S3 link, or returns it with ?format=json */
+export const GET = async (request, { params }) => {
   await connection();
   const { id } = await params;
   if (!UUID.test(id)) return Response.json({ error: 'Upload not found' }, { status: 404 });
@@ -31,6 +32,8 @@ export const GET = async (_request, { params }) => {
       { expiresIn: LINK_SECONDS }
     );
     await sql.transaction([logAudit(sql, { flowId, action: 'DOCUMENT_LINK_ISSUED', userId: user.id, resource, diff: { expires_in_seconds: { to: LINK_SECONDS } } }), endFlow(sql, flowId, 'succeeded')]);
+    if (new URL(request.url).searchParams.get('format') === 'json') return Response.json({ url, contentType: upload.content_type }, { headers: { 'Cache-Control': 'no-store' } });
+
     return new Response(null, { status: 303, headers: { Location: url, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
   }).catch(() => Response.json({ error: "The file couldn't be opened. Please try again." }, { status: 502 }));
 };
