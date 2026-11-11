@@ -127,6 +127,7 @@ CREATE TYPE reports.document_kind AS ENUM ('REORDER', 'PO', 'SC');
 CREATE TYPE reports.exception_type AS ENUM ('PRICE_MISMATCH', 'QTY_MISMATCH', 'CURRENCY_MISMATCH', 'DATE_MISMATCH', 'MISSING_ITEM', 'EXTRA_ITEM', 'REORDER_QTY_DIFF', 'NOT_ON_PO', 'VARIATION_CLAUSE');
 CREATE TYPE reports.exception_severity AS ENUM ('BLOCKING', 'INFO');
 CREATE TYPE reports.exception_status AS ENUM ('OPEN', 'ACCEPTED', 'RESOLVED');
+CREATE TYPE reports.read_status AS ENUM ('PENDING', 'READING', 'READ', 'FAILED', 'NOT_NEEDED');
 
 CREATE TABLE reports.orders (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -219,6 +220,24 @@ CREATE TABLE reports.exceptions (
     resolved_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
     resolved_at TIMESTAMP WITH TIME ZONE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE reports.uploads (
+    id UUID PRIMARY KEY,
+    kind reports.document_kind NOT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    content_type VARCHAR(100) NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    storage_key VARCHAR(255) UNIQUE NOT NULL,
+    uploaded_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    uploaded_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    upload_flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    read_status reports.read_status NOT NULL DEFAULT 'PENDING',
+    read_flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    textract_job_id VARCHAR(64),
+    page_count INTEGER,
+    read_at TIMESTAMP WITH TIME ZONE,
+    document_id UUID REFERENCES reports.documents(id) ON DELETE SET NULL
 );
 
 --- Indexes
