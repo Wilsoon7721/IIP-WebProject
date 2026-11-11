@@ -1,4 +1,5 @@
 import { documentPrefix, storage, withAwsSession } from '@/app/admin/exception-reports/modules/aws';
+import { parseTextract } from '@/app/admin/exception-reports/modules/reading';
 import { endFlow, logAudit } from '@/lib/audit';
 import { deny, getUser, hasPermission } from '@/lib/permissions';
 import { GetDocumentAnalysisCommand, StartDocumentAnalysisCommand } from '@aws-sdk/client-textract';
@@ -57,9 +58,9 @@ export const GET = async (_request, { params }) => {
   if (!hasPermission(user, 'reports.review')) return deny(user, { type: 'reports.read', permission: 'reports.review', resource: { table: 'reports.uploads', id } });
 
   const sql = neon(process.env.DATABASE_URL);
-  const [upload] = await sql`SELECT read_status, read_flow_id, textract_job_id, page_count FROM reports.uploads WHERE id = ${id}`;
+  const [upload] = await sql`SELECT kind, has_text, read_status, read_flow_id, textract_job_id, page_count, reading FROM reports.uploads WHERE id = ${id}`;
   if (!upload) return notFound();
-  if (upload.read_status !== 'READING' || !upload.textract_job_id) return Response.json({ id, status: upload.read_status, pages: upload.page_count });
+  if (upload.read_status !== 'READING' || !upload.textract_job_id) return Response.json({ id, status: upload.read_status, pages: upload.page_count, reading: upload.reading });
   if (!storage.configured) return notConfigured();
 
   const resource = { table: 'reports.uploads', id };
@@ -69,7 +70,20 @@ export const GET = async (_request, { params }) => {
 
     const read = job.JobStatus === 'SUCCEEDED';
     const pages = job.DocumentMetadata?.Pages ?? null;
-    const [claimed] = await sql`UPDATE reports.uploads SET read_status = ${read ? 'READ' : 'FAILED'}, page_count = ${pages}, read_at = now() WHERE id = ${id} AND read_status = 'READING' RETURNING id`;
+    const blocks = [];
+    let token;
+    while (read) {
+      const page = await textract.send(new GetDocumentAnalysisCommand({ JobId: upload.textract_job_id, MaxResults: 1000, NextToken: token }));
+      blocks.push(...page.Blocks);
+      token = page.NextToken;
+      if (!token) break;
+    }
+    const aliases = read ? await sql`SELECT alias, grade FROM reports.item_aliases` : [];
+    const reading = read ? parseTextract(blocks, { kind: upload.kind, hasText: Boolean(upload.has_text), aliases }) : null;
+    const [claimed] = await sql`
+      UPDATE reports.uploads SET read_status = ${read ? 'READ' : 'FAILED'}, page_count = ${pages}, read_at = now(), reading = ${reading && JSON.stringify(reading)}::jsonb
+      WHERE id = ${id} AND read_status = 'READING' RETURNING id
+    `;
     if (claimed)
       await sql.transaction([
         logAudit(sql, {
@@ -78,12 +92,12 @@ export const GET = async (_request, { params }) => {
           outcome: read ? 'success' : 'failure',
           userId: user.id,
           resource,
-          diff: { pages: { to: pages }, ...(!read && { reason: { to: job.StatusMessage ?? job.JobStatus } }) }
+          diff: { pages: { to: pages }, lines: { to: reading?.lines.length ?? null }, ...(!read && { reason: { to: job.StatusMessage ?? job.JobStatus } }) }
         }),
         endFlow(sql, flowId, read ? 'succeeded' : 'failed')
       ]);
 
-    return Response.json({ id, status: read ? 'READ' : 'FAILED', pages });
+    return Response.json({ id, status: read ? 'READ' : 'FAILED', pages, reading });
   }).catch(async () => {
     await sql`UPDATE reports.uploads SET read_status = 'FAILED' WHERE id = ${id} AND read_status = 'READING'`;
     return Response.json({ id, status: 'FAILED', error: "The document couldn't be read. Please try again." }, { status: 502 });
