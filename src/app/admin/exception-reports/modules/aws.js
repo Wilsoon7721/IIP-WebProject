@@ -9,7 +9,7 @@ const { REPORTS_AWS_REGION: region, REPORTS_BUCKET: bucket, REPORTS_ROLE_ARN: ro
 export const storage = { bucket, configured: Boolean(region && bucket && roleArn) };
 export const documentPrefix = (uploadId) => `documents/${uploadId}/`;
 
-/** Limits a session to one upload's files, so a leaked session can't reach any other document */
+/** Scopes a session to one upload's files */
 const sessionPolicy = (prefix) =>
   JSON.stringify({
     Version: '2012-10-17',
