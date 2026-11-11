@@ -1,9 +1,11 @@
 'use client';
 
+import { closeFlow, openFlow, settleFlow } from '@/components/Clickstream';
+import { Badge } from '@/components/DataTable';
 import { Button, INPUT } from '@/components/Dialog';
-import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, FileSpreadsheet, FileText, LoaderCircle, Mail, Upload, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, ExternalLink, FileSpreadsheet, FileText, LoaderCircle, Mail, Pencil, ScanLine, Upload, X } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { readDocuments } from './sampleReading';
 
 const SLOTS = [
@@ -11,17 +13,80 @@ const SLOTS = [
   { kind: 'PO', label: 'Purchase order', hint: 'The PO as sent to the supplier', icon: FileText },
   { kind: 'SC', label: 'Sales Contract', hint: "The supplier's contract, or the email it came in", icon: Mail }
 ];
-const EXTENSIONS = ['pdf', 'xlsx', 'xls', 'csv', 'eml', 'msg'];
-const MAX_BYTES = 10 * 1024 * 1024;
+const EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'xlsx', 'xls', 'csv', 'eml', 'msg'];
+const MAX_BYTES = 8 * 1024 * 1024;
+const POLL_MS = 2500;
+const PROGRESS = { UPLOADING: 'Uploading...', READING: 'Reading with Textract...', READ: 'Read', NOT_NEEDED: 'Stored', FAILED: 'Failed' };
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const json = (response) => response?.json().catch(() => null) ?? null;
+
+/** Stores 1 file and waits for Textract */
+const storeAndRead = async (kind, file, flowId, onProgress) => {
+  const headers = { 'x-flow-id': flowId };
+  const body = new FormData();
+  body.set('kind', kind);
+  body.set('file', file);
+  onProgress('UPLOADING');
+  const stored = await fetch('/api/reports/uploads', { method: 'POST', headers, body }).catch(() => null);
+  const upload = await json(stored);
+  if (stored?.status === 503 && upload?.code === 'STORAGE_NOT_CONFIGURED') return { sample: true };
+  if (!stored?.ok) return { error: upload?.error ?? "The file couldn't be uploaded. Please try again." };
+  if (upload.readStatus === 'NOT_NEEDED') {
+    onProgress('NOT_NEEDED');
+    return { upload: { id: upload.id, status: 'NOT_NEEDED' } };
+  }
+
+  onProgress('READING');
+  const started = await fetch(`/api/reports/uploads/${upload.id}/read`, { method: 'POST', headers }).catch(() => null);
+  if (!started?.ok) return { error: (await json(started))?.error ?? "The document couldn't be sent for reading." };
+
+  for (let attempt = 0; attempt < 48; attempt++) {
+    await wait(POLL_MS);
+    const job = await json(await fetch(`/api/reports/uploads/${upload.id}/read`, { headers }).catch(() => null));
+    if (job?.status === 'READ') {
+      onProgress('READ');
+      return { upload: { id: upload.id, status: 'READ', pages: job.pages } };
+    }
+    if (job?.status === 'FAILED') return { error: job.error ?? "Textract couldn't read this document." };
+  }
+  return { error: 'Reading is taking longer than expected. Try again in a minute.' };
+};
 const STEPS = ['Add documents', 'Review what was read', 'Saved and checked'];
 const FIELDS = [['grade', 'Grade'], ['gsm', 'Weight'], ['size', 'Size'], ['quantity', 'Quantity'], ['price', 'Unit price']];
 const EMPTY = { REORDER: null, PO: null, SC: null };
+const SOURCES = { spreadsheet: 'Read from spreadsheet', text: 'Text extracted directly', scan: 'Read from a scan' };
+const HIGHLIGHTS = {
+  accept: 'fill-brand-500/10 stroke-brand-500/50',
+  confirm: 'fill-amber-400/30 stroke-amber-500',
+  enter: 'fill-red-500/25 stroke-red-600',
+  done: 'fill-brand-500/25 stroke-brand-600'
+};
+const NUMBER = /^\d[\d,]*(\.\d+)?$/;
+
+const points = (polygon, page) => polygon.map(({ X, Y }) => `${X * page.width},${Y * page.height}`).join(' ');
+
+/** Stands in for the rendered page image, which an img replaces once real scans are stored */
+const ScanPage = ({ scan, viewBox, className, children }) => {
+  const { page, skew, text, rules, smudges } = scan;
+  return (
+    <svg viewBox={viewBox ?? `0 0 ${page.width} ${page.height}`} className={className} role='img' aria-label='Scanned Sales Contract'>
+      <rect x='-200' y='-200' width={page.width + 400} height={page.height + 400} fill='#e7e5df' />
+      <g transform={`rotate(${skew} ${page.width / 2} ${page.height / 2})`} fontFamily='Courier New, monospace' fill='#33312c'>
+        <rect x='18' y='18' width={page.width - 36} height={page.height - 36} fill='#f8f6f0' />
+        {rules.map((y) => <line key={y} x1='70' x2='930' y1={y} y2={y} stroke='#55524a' strokeWidth='1.5' />)}
+        {text.map(([x, y, content, size, weight]) => <text key={`${x}-${y}`} x={x} y={y} fontSize={size} fontWeight={weight}>{content}</text>)}
+        {smudges.map((smudge) => <ellipse key={smudge.cx} {...smudge} fill='#4a463d' opacity='0.4' />)}
+      </g>
+      {children}
+    </svg>
+  );
+};
 
 const fileSize = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 const checkFile = (file) => {
   const extension = file.name.split('.').pop().toLowerCase();
-  if (!EXTENSIONS.includes(extension)) return `.${extension} files can't be read. Use PDF, Excel, CSV or a saved email.`;
-  if (file.size > MAX_BYTES) return `This file is ${fileSize(file.size)}. The limit is 10 MB.`;
+  if (!EXTENSIONS.includes(extension)) return `.${extension} files can't be read. Use PDF, an image, Excel, CSV or a saved email.`;
+  if (file.size > MAX_BYTES) return `This file is ${fileSize(file.size)}. The limit is 8 MB.`;
 
   return null;
 };
@@ -41,6 +106,14 @@ const UploadForm = ({ revisionOf }) => {
   const [slotErrors, setSlotErrors] = useState({});
   const [dragging, setDragging] = useState(null);
   const [readings, setReadings] = useState([]);
+  const [drafts, setDrafts] = useState({});
+  const [answers, setAnswers] = useState({});
+  const [activeField, setActiveField] = useState(null);
+  const [progress, setProgress] = useState({});
+  const [sampleOnly, setSampleOnly] = useState(false);
+  const flow = useRef(null);
+
+  useEffect(() => () => flow.current && closeFlow(flow.current), []);
 
   const pick = (kind, file) => {
     if (!file) return;
@@ -56,14 +129,31 @@ const UploadForm = ({ revisionOf }) => {
 
   const read = async () => {
     setStep('reading');
-    setReadings(await readDocuments(files, poNumber.trim()));
+    setDrafts({});
+    setAnswers({});
+    setActiveField(null);
+    setProgress({});
+    flow.current ??= openFlow('reports.upload');
+    const chosenFiles = Object.entries(files).filter(([, file]) => file);
+    const [stored, samples] = await Promise.all([
+      Promise.all(chosenFiles.map(([kind, file]) => storeAndRead(kind, file, flow.current, (state) => setProgress((current) => ({ ...current, [kind]: state }))))),
+      readDocuments(files, poNumber.trim())
+    ]);
+    const outcomes = Object.fromEntries(chosenFiles.map(([kind], index) => [kind, stored[index]]));
+    setSampleOnly(stored.some((outcome) => outcome.sample));
+    setReadings(samples.map((reading) => (outcomes[reading.kind]?.error ? { kind: reading.kind, fileName: reading.fileName, error: outcomes[reading.kind].error } : { ...reading, upload: outcomes[reading.kind]?.upload })));
     setStep('review');
   };
   const save = () => {
     setStep('saving');
+    settleFlow('succeeded');
     setTimeout(() => setStep('done'), 900);
   };
   const restart = () => {
+    if (flow.current) closeFlow(flow.current);
+
+    flow.current = null;
+    setProgress({});
     setFiles(EMPTY);
     setReadings([]);
     setSlotErrors({});
@@ -79,7 +169,10 @@ const UploadForm = ({ revisionOf }) => {
   const unreadable = readings.filter((reading) => reading.error);
   const changes = readable.reduce((count, reading) => count + reading.lines.reduce((sum, { written, standard }) => sum + FIELDS.filter(([field]) => written[field] !== standard[field]).length, 0), 0);
   const hasSc = readable.some((reading) => reading.kind === 'SC');
-  const blocked = mismatched.length > 0 || unreadable.length > 0 || readable.length === 0 || !target;
+  const scan = readable.find((reading) => reading.scan)?.scan;
+  const flagged = scan?.fields.filter((field) => field.route !== 'accept') ?? [];
+  const unchecked = flagged.filter((field) => !(field.id in answers)).length;
+  const blocked = mismatched.length > 0 || unreadable.length > 0 || readable.length === 0 || !target || unchecked > 0;
   const stepIndex = { add: 0, reading: 0, review: 1, saving: 1, done: 2 }[step];
   const result = step === 'done' ? previewCheck(readings) : null;
 
@@ -133,6 +226,12 @@ const UploadForm = ({ revisionOf }) => {
                           <div className='min-w-0'>
                             <p className='truncate text-sm font-medium text-neutral-900' title={file.name}>{file.name}</p>
                             <p className='text-xs text-neutral-500'>{fileSize(file.size)}</p>
+                            {progress[kind] && (
+                              <p className='mt-1 flex items-center gap-1 text-xs font-medium text-brand-700'>
+                                {['UPLOADING', 'READING'].includes(progress[kind]) && <LoaderCircle className='size-3 animate-spin' />}
+                                {PROGRESS[progress[kind]]}
+                              </p>
+                            )}
                           </div>
                         </div>
                         <Button tone='ghost' data-track='exception-reports.upload-remove' disabled={step === 'reading'} className='self-start px-2 py-1 text-xs' onClick={() => remove(kind)}>
@@ -216,6 +315,21 @@ const UploadForm = ({ revisionOf }) => {
                           <dd>{`PO ${reading.poNumber}${reading.reference && reading.reference !== reading.poNumber ? ` · ref ${reading.reference}` : ''}`}</dd>
                           <dd>{reading.party}</dd>
                           <dd>{`${reading.lines.length} lines read`}</dd>
+                          <dd>{SOURCES[reading.source]}</dd>
+                          {reading.upload && (
+                            <dd className='flex flex-wrap items-center gap-x-2 pt-1'>
+                              <span>{reading.upload.status === 'READ' ? `Textract read ${reading.upload.pages} ${reading.upload.pages === 1 ? 'page' : 'pages'}` : 'Stored securely'}</span>
+                              <a
+                                href={`/api/reports/uploads/${reading.upload.id}/file`}
+                                target='_blank'
+                                rel='noopener noreferrer'
+                                data-track='exception-reports.view-file'
+                                className='inline-flex cursor-pointer items-center gap-1 font-medium text-brand-700 hover:underline'>
+                                View file
+                                <ExternalLink className='size-3' />
+                              </a>
+                            </dd>
+                          )}
                         </>
                       )}
                       {problem && (
@@ -240,11 +354,131 @@ const UploadForm = ({ revisionOf }) => {
             })}
           </div>
 
+          {scan && (
+            <section className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
+              <div className='flex flex-wrap items-start justify-between gap-3 border-b border-neutral-200 px-4 py-3'>
+                <div>
+                  <h2 className='flex items-center gap-2 text-sm font-semibold text-neutral-900'>
+                    <ScanLine className='size-4 text-neutral-400' />
+                    Check the scanned Sales Contract
+                  </h2>
+                  <p className='mt-0.5 text-xs text-neutral-500'>
+                    {`${scan.fields.length - flagged.length} of ${scan.fields.length} values were read confidently. ${unchecked ? `${unchecked} still ${unchecked === 1 ? 'needs' : 'need'} checking.` : 'The doubtful ones are all checked.'}`}
+                  </p>
+                </div>
+                <ul className='flex flex-wrap gap-x-3 gap-y-1 text-xs text-neutral-500'>
+                  {[['bg-brand-500/40', 'Read confidently'], ['bg-amber-400', 'Confirm'], ['bg-red-500', 'Enter by hand']].map(([colour, label]) => (
+                    <li key={label} className='flex items-center gap-1.5'>
+                      <span className={`size-2.5 rounded-sm ${colour}`} />
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className='grid lg:grid-cols-2'>
+                <div className='border-b border-neutral-200 bg-neutral-50 p-4 lg:border-r lg:border-b-0'>
+                  <ScanPage scan={scan} className='w-full rounded border border-neutral-200 shadow-sm'>
+                    {scan.fields.map((field) => (
+                      <polygon
+                        key={field.id}
+                        points={points(field.polygon, scan.page)}
+                        strokeWidth={activeField === field.id ? 4 : 2}
+                        onClick={field.route === 'accept' ? undefined : () => setActiveField(field.id)}
+                        className={`${HIGHLIGHTS[field.id in answers ? 'done' : field.route]} ${field.route === 'accept' ? '' : 'cursor-pointer'}`}>
+                        <title>{`${field.label}: ${Math.round(field.confidence)}% confidence`}</title>
+                      </polygon>
+                    ))}
+                  </ScanPage>
+                  <p className='mt-2 text-xs text-neutral-400'>Illustrative scan for this prototype.</p>
+                </div>
+                <div className='p-4'>
+                  <ul className='space-y-3'>
+                    {flagged.map((field) => {
+                      const answered = field.id in answers;
+                      const draft = drafts[field.id] ?? (field.route === 'confirm' ? field.read : '');
+                      const value = answered ? answers[field.id] : draft.trim();
+                      const invalid = value !== '' && !NUMBER.test(value);
+                      const offBy = field.expect && NUMBER.test(value) && Number(value.replaceAll(',', '')) !== field.expect.value;
+                      const xs = field.polygon.map(({ X }) => X * scan.page.width);
+                      const ys = field.polygon.map(({ Y }) => Y * scan.page.height);
+                      return (
+                        <li
+                          key={field.id}
+                          onMouseEnter={() => setActiveField(field.id)}
+                          onMouseLeave={() => setActiveField(null)}
+                          className={`rounded-lg border p-3 transition-colors ${activeField === field.id ? 'border-brand-500' : 'border-neutral-200'}`}>
+                          <div className='flex items-center gap-2'>
+                            <span className='text-sm font-medium text-neutral-900'>{field.label}</span>
+                            <span className='ml-auto'>
+                              {answered ? <Badge tone='brand'>Checked</Badge> : <Badge tone={field.route === 'enter' ? 'danger' : 'warning'}>{`${Math.round(field.confidence)}% confidence`}</Badge>}
+                            </span>
+                          </div>
+                          <p className='mt-0.5 text-xs text-neutral-500'>{field.reason}</p>
+                          <div className='mt-2 flex flex-wrap items-center gap-3'>
+                            <ScanPage
+                              scan={scan}
+                              viewBox={`${Math.min(...xs) - 70} ${Math.min(...ys) - 26} ${Math.max(...xs) - Math.min(...xs) + 140} ${Math.max(...ys) - Math.min(...ys) + 52}`}
+                              className='h-14 w-36 shrink-0 rounded border border-neutral-200'>
+                              <polygon points={points(field.polygon, scan.page)} strokeWidth='1.5' className={HIGHLIGHTS[answered ? 'done' : field.route]} />
+                            </ScanPage>
+                            {answered
+                              ? (
+                                <div className='flex flex-1 items-center justify-between gap-2'>
+                                  <span className='font-mono text-sm text-neutral-900'>{value}</span>
+                                  <Button
+                                    tone='ghost'
+                                    data-track='exception-reports.scan-change'
+                                    disabled={step === 'saving'}
+                                    className='px-2 py-1 text-xs'
+                                    onClick={() => setAnswers((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== field.id)))}>
+                                    <Pencil className='size-3.5' />
+                                    Change
+                                  </Button>
+                                </div>
+                              )
+                              : (
+                                <form
+                                  className='flex min-w-40 flex-1 gap-2'
+                                  onSubmit={(event) => {
+                                    event.preventDefault();
+                                    if (value && !invalid) setAnswers((current) => ({ ...current, [field.id]: value }));
+                                  }}>
+                                  <input
+                                    aria-label={field.label}
+                                    value={draft}
+                                    placeholder='As on the scan'
+                                    inputMode='decimal'
+                                    onFocus={() => setActiveField(field.id)}
+                                    onChange={(event) => setDrafts((current) => ({ ...current, [field.id]: event.target.value }))}
+                                    className={`${INPUT} font-mono`} />
+                                  <Button type='submit' tone='secondary' data-track='exception-reports.scan-confirm' disabled={!value || invalid}>
+                                    <Check className='size-4' />
+                                    {field.route === 'enter' ? 'Save' : 'Confirm'}
+                                  </Button>
+                                </form>
+                              )}
+                          </div>
+                          {!answered && invalid && <p className='mt-1.5 text-xs text-red-700'>Enter a number, as written on the scan.</p>}
+                          {offBy && <p className='mt-1.5 text-xs text-amber-700'>{`This doesn't equal ${field.expect.working} = ${field.expect.value.toLocaleString('en-SG')}. Keep it only if the scan really says this.`}</p>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className='mt-3 text-xs text-neutral-500'>The PO's figures are hidden here on purpose, so the scan is read on its own.</p>
+                </div>
+              </div>
+            </section>
+          )}
+
           {readable.length > 0 && (
             <section className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
               <div className='border-b border-neutral-200 px-4 py-3'>
-                <h2 className='text-sm font-semibold text-neutral-900'>How the values were read</h2>
+                <h2 className='flex items-center gap-2 text-sm font-semibold text-neutral-900'>
+                  How the values were read
+                  <Badge>Sample values</Badge>
+                </h2>
                 <p className='mt-0.5 text-xs text-neutral-500'>
+                  {sampleOnly ? "Document storage isn't set up here, so nothing was stored. " : 'The files are stored and read, but turning the reading into lines comes with the matching engine. '}
                   {changes} values were written differently across the documents and have been standardised, so the same paper compares as the same paper.
                 </p>
               </div>
@@ -298,6 +532,7 @@ const UploadForm = ({ revisionOf }) => {
               <ArrowLeft className='size-4' />
               Back
             </Button>
+            {unchecked > 0 && <p className='ml-auto self-center text-xs text-neutral-500'>{`Check ${unchecked} scanned ${unchecked === 1 ? 'value' : 'values'} to continue`}</p>}
             <Button data-track='exception-reports.upload-save' disabled={blocked || step === 'saving'} onClick={save}>
               {step === 'saving' ? <LoaderCircle className='size-4 animate-spin' /> : <Check className='size-4' />}
               {step === 'saving' ? 'Saving...' : hasSc || revisionOf ? 'Save and run check' : 'Save'}
