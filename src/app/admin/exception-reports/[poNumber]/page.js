@@ -1,5 +1,5 @@
 import { Badge } from '@/components/DataTable';
-import { ActorName, timeFormat } from '@/components/Observatory';
+import { actionLabel, ActorName, formatDuration, OutcomeBadge, timeFormat } from '@/components/Observatory';
 import { getUser, hasPermission, requirePermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { ArrowLeft, CircleAlert, CircleCheck, FileSpreadsheet, FileText, Info, Mail, Upload } from 'lucide-react';
@@ -339,7 +339,106 @@ const OrderTally = async ({ params }) => {
           </details>
         )}
       </section>
+
+      <Suspense fallback={<div className='mt-6 h-40 animate-pulse rounded-xl border border-neutral-200 bg-white' />}>
+        <OrderHistory orderId={order.id} canAudit={hasPermission(user, 'observatory.audit_logs')} />
+      </Suspense>
     </>
+  );
+};
+
+/** Extra detail for some audit events */
+const eventDetail = ({ action, diff }) =>
+  ({
+    DOCUMENT_UPLOADED: diff?.file_name?.to,
+    DOCUMENT_READ: diff?.pages?.to != null && `${diff.pages.to} ${diff.pages.to === 1 ? 'page' : 'pages'}, ${diff.lines?.to ?? 0} lines`,
+    ORDER_DOCUMENTS_SAVED: diff?.documents?.to && `${diff.documents.to}${diff.status?.to ? `, now ${diff.status.to.replaceAll('_', ' ').toLowerCase()}` : ''}`,
+    CHECK_RUN: diff && `${diff.blocking?.to ?? 0} blocking, ${diff.info?.to ?? 0} for information`,
+    EXCEPTION_ACCEPTED: diff?.resolution_note?.to
+  })[action] || null;
+
+/** Past checks and the order's audit trail */
+const OrderHistory = async ({ orderId, canAudit }) => {
+  const sql = neon(process.env.DATABASE_URL);
+  const [checks, events, [timing]] = await Promise.all([
+    sql`SELECT c.id, c.ran_at, c.blocking_count, c.info_count, c.run_by, u.name AS runner_name FROM reports.checks c LEFT JOIN auth.users u ON u.id = c.run_by WHERE c.order_id = ${orderId} ORDER BY c.ran_at DESC`,
+    sql`
+      SELECT a.id, a.flow_id, a.timestamp, a.action, a.outcome, a.user_id, a.diff, u.name AS user_name FROM observatory.audit_logs a LEFT JOIN auth.users u ON u.id = a.user_id
+      WHERE (a.resource_table = 'reports.orders' AND a.resource_id = ${orderId})
+        OR (a.resource_table = 'reports.exceptions' AND a.resource_id IN (SELECT id FROM reports.exceptions WHERE order_id = ${orderId}))
+        OR (a.resource_table = 'reports.uploads' AND a.resource_id IN (SELECT up.id FROM reports.uploads up JOIN reports.documents d ON d.id = up.document_id WHERE d.order_id = ${orderId}))
+      ORDER BY a.timestamp DESC LIMIT 40
+    `,
+    sql`SELECT COALESCE((SELECT min(up.uploaded_at) FROM reports.uploads up JOIN reports.documents d ON d.id = up.document_id WHERE d.order_id = ${orderId}), (SELECT min(uploaded_at) FROM reports.documents WHERE order_id = ${orderId})) AS first_upload, (SELECT min(ran_at) FROM reports.checks WHERE order_id = ${orderId}) AS first_check`
+  ]);
+
+  const stats = [
+    ['Checks run', checks.length],
+    ['First checked', timing.first_check ? `${formatDuration(timing.first_upload, timing.first_check)} after the first upload` : 'Waiting for the Sales Contract'],
+    ['Latest check', checks[0] ? timeFormat.format(checks[0].ran_at) : '-']
+  ];
+  return (
+    <section className='mt-6 overflow-hidden rounded-xl border border-neutral-200 bg-white'>
+      <h2 className='border-b border-neutral-200 px-4 py-3 text-sm font-semibold text-neutral-900'>History</h2>
+      <dl className='grid border-b border-neutral-200 sm:grid-cols-3'>
+        {stats.map(([label, value]) => (
+          <div key={label} className='border-neutral-200 px-4 py-3 not-last:border-b sm:not-last:border-r sm:not-last:border-b-0'>
+            <dt className='text-xs text-neutral-500'>{label}</dt>
+            <dd className='mt-0.5 text-sm font-medium text-neutral-900'>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className='grid lg:grid-cols-2'>
+        <div className='border-b border-neutral-200 p-4 lg:border-r lg:border-b-0'>
+          <h3 className='mb-2 text-xs font-medium tracking-wide text-neutral-500 uppercase'>Checks</h3>
+          {checks.length === 0 && <p className='text-sm text-neutral-500'>No checks yet. The check runs once both the PO and the Sales Contract are in.</p>}
+          <ol className='space-y-2'>
+            {checks.map((check, index) => (
+              <li key={check.id} className='flex items-start justify-between gap-3 text-sm'>
+                <span>
+                  <span className='block text-neutral-900'>{index === 0 ? 'Latest check' : `Check ${checks.length - index}`}</span>
+                  <span className='block text-xs text-neutral-500'>
+                    {timeFormat.format(check.ran_at)} by <ActorName name={check.runner_name} id={check.run_by} />
+                  </span>
+                </span>
+                <span className='flex shrink-0 gap-1'>
+                  {check.blocking_count > 0 && <Badge tone='danger'>{`${check.blocking_count} blocking`}</Badge>}
+                  {check.info_count > 0 && <Badge tone='warning'>{`${check.info_count} info`}</Badge>}
+                  {!check.blocking_count && !check.info_count && <Badge tone='brand'>Tallied</Badge>}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <div className='p-4'>
+          <h3 className='mb-2 text-xs font-medium tracking-wide text-neutral-500 uppercase'>Activity</h3>
+          {events.length === 0 && <p className='text-sm text-neutral-500'>No activity recorded for this order.</p>}
+          <ol className='space-y-2'>
+            {events.map((event) => {
+              const detail = eventDetail(event);
+              return (
+                <li key={event.id} className='text-sm'>
+                  <span className='flex items-center gap-2'>
+                    {canAudit
+                      ? (
+                        <Link href={`/admin/audit-logs/flows/${event.flow_id}`} className='cursor-pointer text-neutral-900 hover:text-brand-700 hover:underline'>
+                          {actionLabel(event.action)}
+                        </Link>
+                      )
+                      : <span className='text-neutral-900'>{actionLabel(event.action)}</span>}
+                    {event.outcome !== 'success' && <OutcomeBadge outcome={event.outcome} />}
+                  </span>
+                  <span className='block text-xs text-neutral-500'>
+                    {timeFormat.format(event.timestamp)} · <ActorName name={event.user_name} id={event.user_id} />
+                    {detail && <span className='text-neutral-400'>{` · ${detail}`}</span>}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      </div>
+    </section>
   );
 };
 
