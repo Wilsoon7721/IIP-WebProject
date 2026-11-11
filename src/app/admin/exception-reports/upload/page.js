@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
+import { storage } from '../modules/aws';
 import UploadForm from './UploadForm';
 
 export const metadata = { title: 'Upload documents' };
@@ -15,7 +16,7 @@ const UploadStep = async ({ searchParams }) => {
   requirePermission(user, 'reports.review');
 
   const { po } = await searchParams;
-  return <UploadForm revisionOf={typeof po === 'string' && PO_NUMBER.test(po) ? po : null} />;
+  return <UploadForm revisionOf={typeof po === 'string' && PO_NUMBER.test(po) ? po : null} storageReady={storage.configured} />;
 };
 
 const UploadPage = ({ searchParams }) => {
