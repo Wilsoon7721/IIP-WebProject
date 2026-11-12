@@ -379,7 +379,7 @@ const UploadForm = ({ revisionOf, storageReady }) => {
                           </dd>
                           {reading.party && <dd>{reading.party}</dd>}
                           <dd>{`${reading.lines.length} ${reading.lines.length === 1 ? 'line' : 'lines'} read`}</dd>
-                          <dd>{SOURCES[reading.source]}</dd>
+                          <dd>{reading.sheet ? `${SOURCES[reading.source]}, sheet "${reading.sheet}"` : SOURCES[reading.source]}</dd>
                           {reading.upload && (
                             <dd className='flex flex-wrap items-center gap-x-2 pt-1'>
                               <span>{reading.upload.status === 'READ' ? `Textract read ${reading.upload.pages} ${reading.upload.pages === 1 ? 'page' : 'pages'}` : 'Stored securely'}</span>
