@@ -9,6 +9,7 @@ import { connection } from 'next/server';
 import { Suspense } from 'react';
 import OrderStatus from '../OrderStatus';
 import { ExceptionActions, SendToErpButton, SupplierEmailButton } from './OrderActions';
+import TallySection from './TallySection';
 
 export const metadata = { title: 'Order tally' };
 
@@ -323,22 +324,23 @@ const OrderTally = async ({ params }) => {
         </section>
       )}
 
-      <section className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
-        <h2 className='border-b border-neutral-200 px-4 py-3 text-sm font-semibold text-neutral-900'>Line tally</h2>
-        {rows.length === 0 && <p className='px-4 py-8 text-center text-sm text-neutral-500'>No lines yet.</p>}
-        {flagged.length > 0 && <LineTable rows={flagged} flagsFor={flagsFor} />}
-        {tallied.length > 0 && (
-          <details open={flagged.length === 0} className='group border-t border-neutral-200 first:border-t-0'>
-            <summary className='flex cursor-pointer items-center gap-2 px-4 py-3 text-sm text-neutral-600 select-none hover:bg-neutral-50'>
-              <CircleCheck className='size-4 text-brand-600' />
-              {tallied.length} {tallied.length === 1 ? 'line tallies' : 'lines tally'} across all documents
-              <span className='ml-auto text-xs text-brand-700 group-open:hidden'>Show</span>
-              <span className='ml-auto hidden text-xs text-brand-700 group-open:inline'>Hide</span>
-            </summary>
-            <LineTable rows={tallied} flagsFor={flagsFor} />
-          </details>
-        )}
-      </section>
+      <TallySection
+        empty={rows.length === 0}
+        flaggedCount={flagged.length}
+        flagged={flagged.length > 0 ? <LineTable rows={flagged} flagsFor={flagsFor} /> : null}
+        tallied={tallied.length > 0
+          ? (
+            <details open={flagged.length === 0} className='group border-t border-neutral-200 first:border-t-0'>
+              <summary className='flex cursor-pointer items-center gap-2 px-4 py-3 text-sm text-neutral-600 select-none hover:bg-neutral-50'>
+                <CircleCheck className='size-4 text-brand-600' />
+                {tallied.length} {tallied.length === 1 ? 'line tallies' : 'lines tally'} across all documents
+                <span className='ml-auto text-xs text-brand-700 group-open:hidden'>Show</span>
+                <span className='ml-auto hidden text-xs text-brand-700 group-open:inline'>Hide</span>
+              </summary>
+              <LineTable rows={tallied} flagsFor={flagsFor} />
+            </details>
+          )
+          : null} />
 
       <Suspense fallback={<div className='mt-6 h-40 animate-pulse rounded-xl border border-neutral-200 bg-white' />}>
         <OrderHistory orderId={order.id} canAudit={hasPermission(user, 'observatory.audit_logs')} />
