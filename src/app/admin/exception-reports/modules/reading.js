@@ -204,7 +204,11 @@ export const readLocally = (extension, body, { kind, aliases }) => {
   if (extension !== 'csv' && extension !== 'xlsx') return null;
 
   try {
-    return parseRows(extension === 'csv' ? readCsv(body) : readXlsx(body), { kind, aliases });
+    if (extension === 'csv') return parseRows(readCsv(body), { kind, aliases });
+
+    const sheets = readXlsx(body);
+    const readings = sheets.map((sheet) => ({ ...parseRows(sheet.rows, { kind, aliases }), sheet: sheet.name }));
+    return readings.find((reading) => !reading.error) ?? { ...readings[0], error: `No sheet has a table with a quantity column${sheets.length > 1 ? ` (checked ${sheets.map((sheet) => sheet.name).join(', ')})` : ''}.` };
   } catch {
     return { kind, source: 'spreadsheet', lines: [], fields: [], error: "This sheet couldn't be read. Check that it opens, then upload it again." };
   }
@@ -243,7 +247,23 @@ const decodeXml = (text) =>
   text.replace(/&(#x?[0-9a-f]+|\w+);/gi, (match, entity) => (entity[0] === '#' ? String.fromCodePoint(Number.parseInt(entity.slice(entity[1] === 'x' ? 2 : 1), entity[1] === 'x' ? 16 : 10)) : (XML_ENTITIES[entity] ?? match)));
 const textNodes = (xml) => [...xml.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((match) => decodeXml(match[1])).join('');
 
-/** First worksheet of an .xlsx, read from the zip directly */
+/** Cell values of one worksheet's XML, as rows */
+const sheetRows = (sheet, shared) => {
+  const rows = [];
+  for (const [, attributes, body = ''] of sheet.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    const [, letters, row] = attributes.match(/r="([A-Z]+)(\d+)"/) ?? [];
+    if (!letters) continue;
+
+    const column = [...letters].reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0) - 1;
+    const type = attributes.match(/t="(\w+)"/)?.[1];
+    const raw = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+    const value = type === 's' ? shared[Number(raw)] : type === 'inlineStr' ? textNodes(body) : raw == null ? '' : decodeXml(raw);
+    (rows[Number(row) - 1] ??= [])[column] = /^-?\d+\.\d{7,}$/.test(value ?? '') ? String(round(Number(value), 6)) : (value ?? '');
+  }
+  return rows.filter(Boolean).map((row) => Array.from(row, (value) => value ?? ''));
+};
+
+/** Every worksheet of an .xlsx as `{ name, rows }`, in workbook order, read from the zip directly */
 export const readXlsx = (buffer) => {
   const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   if (end === -1) throw new Error('Not a zip file');
@@ -260,21 +280,14 @@ export const readXlsx = (buffer) => {
   }
 
   const shared = entries.has('xl/sharedStrings.xml') ? [...entries.get('xl/sharedStrings.xml')().matchAll(/<si>([\s\S]*?)<\/si>/g)].map((match) => textNodes(match[1])) : [];
-  const relation = entries.get('xl/workbook.xml')?.().match(/<sheet\b[^>]*r:id="([^"]+)"/)?.[1];
-  const target = relation && entries.get('xl/_rels/workbook.xml.rels')?.().match(new RegExp(`Id="${relation}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${relation}"`));
-  const sheetPath = target ? `xl/${(target[1] ?? target[2]).replace(/^\/?xl\//, '')}` : 'xl/worksheets/sheet1.xml';
-  const sheet = entries.get(sheetPath)?.() ?? '';
-
-  const rows = [];
-  for (const [, attributes, body = ''] of sheet.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-    const [, letters, row] = attributes.match(/r="([A-Z]+)(\d+)"/) ?? [];
-    if (!letters) continue;
-
-    const column = [...letters].reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0) - 1;
-    const type = attributes.match(/t="(\w+)"/)?.[1];
-    const raw = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
-    const value = type === 's' ? shared[Number(raw)] : type === 'inlineStr' ? textNodes(body) : raw == null ? '' : decodeXml(raw);
-    (rows[Number(row) - 1] ??= [])[column] = /^-?\d+\.\d{7,}$/.test(value ?? '') ? String(round(Number(value), 6)) : (value ?? '');
-  }
-  return rows.filter(Boolean).map((row) => Array.from(row, (value) => value ?? ''));
+  const relations = entries.get('xl/_rels/workbook.xml.rels')?.() ?? '';
+  const pathOf = (relation) => {
+    const target = relation && relations.match(new RegExp(`Id="${relation}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${relation}"`));
+    return target ? `xl/${(target[1] ?? target[2]).replace(/^\/?xl\//, '')}` : null;
+  };
+  const listed = [...(entries.get('xl/workbook.xml')?.() ?? '').matchAll(/<sheet\b([^>]*?)\/?>/g)]
+    .map(([, attributes]) => ({ name: decodeXml(attributes.match(/name="([^"]*)"/)?.[1] ?? ''), path: pathOf(attributes.match(/r:id="([^"]+)"/)?.[1]) }))
+    .filter((sheet) => sheet.path && entries.has(sheet.path));
+  const sheets = listed.length ? listed : [{ name: 'Sheet1', path: 'xl/worksheets/sheet1.xml' }];
+  return sheets.map(({ name, path }) => ({ name, rows: sheetRows(entries.get(path)?.() ?? '', shared) }));
 };
