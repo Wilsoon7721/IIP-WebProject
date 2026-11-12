@@ -23,7 +23,7 @@
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@wilsoon/env": "^0.4.0",
-    "@wilsoon/eslint-config": "^0.4.3",
+    "@wilsoon/eslint-config": "^0.4.4",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.0",
     "tailwindcss": "^4",
