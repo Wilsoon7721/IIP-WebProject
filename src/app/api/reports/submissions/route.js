@@ -52,7 +52,7 @@ export const POST = async (request) => {
   const [current, revisions, previous] = order
     ? await Promise.all([
       sql`
-        SELECT d.id, d.kind::text AS kind, d.currency, to_char(d.shipment_month, 'YYYY-MM-DD') AS shipment_month, d.variation_text,
+        SELECT d.id, d.kind::text AS kind, d.currency, to_char(d.shipment_month, 'YYYY-MM-DD') AS shipment_month, d.variation_text, d.seller_name,
           COALESCE((SELECT json_agg(l) FROM reports.document_lines l WHERE l.document_id = d.id), '[]') AS lines
         FROM reports.documents d WHERE d.order_id = ${order.id} AND d.superseded_at IS NULL
       `,
@@ -77,13 +77,18 @@ export const POST = async (request) => {
         currency: reading.currency,
         shipment_month: reading.shipmentMonth,
         variation_text: reading.variationText,
+        seller_name: reading.party,
         lines: linesWithCorrections(reading, corrections[upload.id])
       };
       documents[upload.kind] = document;
       return { upload, document };
     });
 
-  const result = checkOrder(documents);
+  const seller = documents.SC?.seller_name;
+  const [lastSc] = seller
+    ? await sql`SELECT variation_text FROM reports.documents WHERE kind = 'SC' AND lower(seller_name) = lower(${seller}) AND order_id <> ${orderId} ORDER BY uploaded_at DESC LIMIT 1`
+    : [];
+  const result = checkOrder(documents, { previousClause: lastSc?.variation_text ?? null });
   const checked = Boolean(documents.PO && documents.SC);
   const exceptions = carryOver(result.exceptions, previous).map((exception) => ({ id: randomUUID(), order_id: orderId, ...exception }));
   const open = exceptions.filter((exception) => exception.severity === 'BLOCKING' && exception.status === 'OPEN').length;

@@ -83,7 +83,7 @@ const readDetails = (lines, kind) => {
   const currency = counts.sort((a, b) => counts.filter((c) => c === b).length - counts.filter((c) => c === a).length)[0] ?? null;
   const shipmentText = lines.find((line) => /\b(ETD|SHIPMENT|DELIVERY)\b/i.test(line))?.replace(/^\s*(SHIPMENT|DELIVERY)\b[\s:.-]*/i, '').trim().slice(0, 255) || null;
   const month = shipmentText?.toUpperCase().match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?\s*(20\d{2})\b/);
-  const variationText = lines.find((line) => /(\+\s*\/\s*-|±|PLUS OR MINUS)\s*\d+\s*%/i.test(line))?.trim() ?? null;
+  const variationText = lines.find((line) => /(\+\s*\/?\s*-?|±|PLUS|MINUS|MORE OR LESS|UP TO)(\s+OF)?\s*\d+(\.\d+)?\s*%/i.test(line) && /QUANTIT|AMOUNT|TOLERANCE|VARIATION|MORE OR LESS/i.test(line))?.trim() ?? null;
   return {
     poNumber,
     reference: kind === 'SC' ? contract : kind === 'PO' ? poNumber : null,
