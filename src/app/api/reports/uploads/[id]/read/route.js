@@ -1,11 +1,12 @@
-import { documentPrefix, storage, withAwsSession } from '@/app/admin/exception-reports/modules/aws';
-import { parseTextract } from '@/app/admin/exception-reports/modules/reading';
-import { endFlow, logAudit } from '@/lib/audit';
+import { documentPrefix, notifications, storage, withAwsSession } from '@/app/admin/exception-reports/modules/aws';
+import { collectReading, failReading } from '@/app/admin/exception-reports/modules/collect';
+import { logAudit } from '@/lib/audit';
 import { deny, getUser, hasPermission } from '@/lib/permissions';
-import { GetDocumentAnalysisCommand, StartDocumentAnalysisCommand } from '@aws-sdk/client-textract';
+import { StartDocumentAnalysisCommand } from '@aws-sdk/client-textract';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
 
+const OVERDUE = '3 minutes';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const notFound = () => Response.json({ error: 'Upload not found' }, { status: 404 });
 const notConfigured = () => Response.json({ error: 'Document storage is not set up here.', code: 'STORAGE_NOT_CONFIGURED' }, { status: 503 });
@@ -34,7 +35,8 @@ export const POST = async (_request, { params }) => {
         FeatureTypes: ['TABLES'],
         ClientRequestToken: flowId,
         JobTag: flowId,
-        OutputConfig: { S3Bucket: storage.bucket, S3Prefix: `${documentPrefix(id)}textract` }
+        OutputConfig: { S3Bucket: storage.bucket, S3Prefix: `${documentPrefix(id)}textract` },
+        ...(notifications.configured && { NotificationChannel: notifications.channel })
       })
     );
     await sql.transaction([
@@ -48,7 +50,7 @@ export const POST = async (_request, { params }) => {
   });
 };
 
-/** Checks a Textract job, closing a flow when completed */
+/** A job's state. With SNS set up, AWS is only asked once a notification looks overdue */
 export const GET = async (_request, { params }) => {
   await connection();
   const { id } = await params;
@@ -58,48 +60,19 @@ export const GET = async (_request, { params }) => {
   if (!hasPermission(user, 'reports.review')) return deny(user, { type: 'reports.read', permission: 'reports.review', resource: { table: 'reports.uploads', id } });
 
   const sql = neon(process.env.DATABASE_URL);
-  const [upload] = await sql`SELECT kind, has_text, read_status, read_flow_id, textract_job_id, page_count, reading FROM reports.uploads WHERE id = ${id}`;
+  const [upload] = await sql`
+    SELECT u.id, u.kind, u.has_text, u.read_status, u.read_flow_id, u.textract_job_id, u.page_count, u.reading, f.started_at > now() - ${OVERDUE} AS recent
+    FROM reports.uploads u LEFT JOIN observatory.flows f ON f.id = u.read_flow_id WHERE u.id = ${id}
+  `;
   if (!upload) return notFound();
   if (upload.read_status !== 'READING' || !upload.textract_job_id) return Response.json({ id, status: upload.read_status, pages: upload.page_count, reading: upload.reading });
+  if (notifications.configured && upload.recent) return Response.json({ id, status: 'READING' });
   if (!storage.configured) return notConfigured();
 
-  const resource = { table: 'reports.uploads', id };
-  return withAwsSession(sql, user, { type: 'reports.read', prefix: documentPrefix(id), resource, flowId: upload.read_flow_id }, async ({ flowId, textract }) => {
-    const job = await textract.send(new GetDocumentAnalysisCommand({ JobId: upload.textract_job_id, MaxResults: 1 }));
-    if (job.JobStatus === 'IN_PROGRESS') return Response.json({ id, status: 'READING' });
-
-    const read = job.JobStatus === 'SUCCEEDED';
-    const pages = job.DocumentMetadata?.Pages ?? null;
-    const blocks = [];
-    let token;
-    while (read) {
-      const page = await textract.send(new GetDocumentAnalysisCommand({ JobId: upload.textract_job_id, MaxResults: 1000, NextToken: token }));
-      blocks.push(...page.Blocks);
-      token = page.NextToken;
-      if (!token) break;
-    }
-    const aliases = read ? await sql`SELECT alias, grade FROM reports.item_aliases` : [];
-    const reading = read ? parseTextract(blocks, { kind: upload.kind, hasText: Boolean(upload.has_text), aliases }) : null;
-    const [claimed] = await sql`
-      UPDATE reports.uploads SET read_status = ${read ? 'READ' : 'FAILED'}, page_count = ${pages}, read_at = now(), reading = ${reading && JSON.stringify(reading)}::jsonb
-      WHERE id = ${id} AND read_status = 'READING' RETURNING id
-    `;
-    if (claimed)
-      await sql.transaction([
-        logAudit(sql, {
-          flowId,
-          action: read ? 'DOCUMENT_READ' : 'DOCUMENT_READ_FAILED',
-          outcome: read ? 'success' : 'failure',
-          userId: user.id,
-          resource,
-          diff: { pages: { to: pages }, lines: { to: reading?.lines.length ?? null }, ...(!read && { reason: { to: job.StatusMessage ?? job.JobStatus } }) }
-        }),
-        endFlow(sql, flowId, read ? 'succeeded' : 'failed')
-      ]);
-
-    return Response.json({ id, status: read ? 'READ' : 'FAILED', pages, reading });
-  }).catch(async () => {
-    await sql`UPDATE reports.uploads SET read_status = 'FAILED' WHERE id = ${id} AND read_status = 'READING'`;
-    return Response.json({ id, status: 'FAILED', error: "The document couldn't be read. Please try again." }, { status: 502 });
-  });
+  return collectReading(sql, upload, user.id)
+    .then((result) => Response.json(result))
+    .catch(async () => {
+      await failReading(sql, id);
+      return Response.json({ id, status: 'FAILED', error: "The document couldn't be read. Please try again." }, { status: 502 });
+    });
 };

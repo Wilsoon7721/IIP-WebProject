@@ -1,11 +1,12 @@
 'use client';
 
+import { clearScope, keptRef, keptValue, restoreTasks, setTask, taskOf, useKeptState } from '@/components/BackgroundTasks';
 import { closeFlow, openFlow, settleFlow } from '@/components/Clickstream';
 import { Badge } from '@/components/DataTable';
 import { Button, INPUT } from '@/components/Dialog';
 import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, ExternalLink, FileSpreadsheet, FileText, LoaderCircle, Mail, Pencil, ScanLine, Upload, X } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const SLOTS = [
   { kind: 'REORDER', label: 'Re-order report', hint: 'Excel or CSV export from the stock system', icon: FileSpreadsheet },
@@ -15,6 +16,7 @@ const SLOTS = [
 const EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'xlsx', 'xls', 'csv', 'eml', 'msg'];
 const MAX_BYTES = 8 * 1024 * 1024;
 const POLL_MS = 2500;
+const PAGE = '/admin/exception-reports/upload';
 const PAGE_WIDTH = 1000;
 const RENDER_PIXELS = 1400;
 const PROGRESS = { UPLOADING: 'Uploading...', READING: 'Reading with Textract...', READ: 'Read', NOT_NEEDED: 'Stored', FAILED: 'Failed' };
@@ -43,33 +45,41 @@ const checkFile = (file) => {
 const flaggedOf = (reading) => (reading.fields ?? []).filter((field) => field.route !== 'accept');
 const points = (polygon, page) => polygon.map(({ X, Y }) => `${X * page.width},${Y * page.height}`).join(' ');
 
-/** Stores one file and waits for Textract */
-const storeAndRead = async (kind, file, flowId, onProgress) => {
+/** Stores one file and waits for Textract. A file restored after a reload already has an uploadId */
+const storeAndRead = async (kind, file, flowId, onProgress, onStarted) => {
   const headers = { 'x-flow-id': flowId };
-  const body = new FormData();
-  body.set('kind', kind);
-  body.set('file', file);
-  onProgress('UPLOADING');
-  const stored = await fetch('/api/reports/uploads', { method: 'POST', headers, body }).catch(() => null);
-  const upload = await json(stored);
-  if (!stored?.ok) return { error: upload?.error ?? "The file couldn't be uploaded. Please try again." };
-  if (upload.readStatus === 'NOT_NEEDED') {
-    onProgress('NOT_NEEDED');
-    return { upload: { id: upload.id, status: 'NOT_NEEDED' }, reading: upload.reading };
+  let id = file.uploadId;
+  if (!id) {
+    const body = new FormData();
+    body.set('kind', kind);
+    body.set('file', file);
+    onProgress('UPLOADING');
+    const stored = await fetch('/api/reports/uploads', { method: 'POST', headers, body }).catch(() => null);
+    const upload = await json(stored);
+    if (!stored?.ok) return { error: upload?.error ?? "The file couldn't be uploaded. Please try again." };
+
+    id = upload.id;
+    if (upload.readStatus === 'NOT_NEEDED') {
+      onStarted(id);
+      onProgress('NOT_NEEDED');
+      return { upload: { id, status: 'NOT_NEEDED' }, reading: upload.reading };
+    }
+
+    const started = await fetch(`/api/reports/uploads/${id}/read`, { method: 'POST', headers }).catch(() => null);
+    if (!started?.ok) return { error: (await json(started))?.error ?? "The document couldn't be sent for reading." };
   }
 
+  onStarted(id);
   onProgress('READING');
-  const started = await fetch(`/api/reports/uploads/${upload.id}/read`, { method: 'POST', headers }).catch(() => null);
-  if (!started?.ok) return { error: (await json(started))?.error ?? "The document couldn't be sent for reading." };
-
-  for (let attempt = 0; attempt < 48; attempt++) {
-    await wait(POLL_MS);
-    const job = await json(await fetch(`/api/reports/uploads/${upload.id}/read`, { headers }).catch(() => null));
-    if (job?.status === 'READ') {
-      onProgress('READ');
-      return { upload: { id: upload.id, status: 'READ', pages: job.pages }, reading: job.reading };
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const job = await json(await fetch(`/api/reports/uploads/${id}/read`, { headers }).catch(() => null));
+    if (['READ', 'NOT_NEEDED'].includes(job?.status)) {
+      onProgress(job.status);
+      return { upload: { id, status: job.status, pages: job.pages }, reading: job.reading };
     }
     if (job?.status === 'FAILED') return { error: job.error ?? "Textract couldn't read this document." };
+
+    await wait(POLL_MS);
   }
   return { error: 'Reading is taking longer than expected. Try again in a minute.' };
 };
@@ -117,23 +127,45 @@ const ScanPage = ({ page, viewBox, className, children }) => {
 };
 
 const UploadForm = ({ revisionOf, storageReady }) => {
-  const [step, setStep] = useState('add');
-  const [poNumber, setPoNumber] = useState(revisionOf ?? '');
-  const [files, setFiles] = useState(EMPTY);
-  const [slotErrors, setSlotErrors] = useState({});
+  const scope = `reports.upload:${revisionOf ?? 'new'}`;
+  const [step, setStep] = useKeptState(scope, 'step', 'add');
+  const [poNumber, setPoNumber] = useKeptState(scope, 'poNumber', revisionOf ?? '');
+  const [files, setFiles] = useKeptState(scope, 'files', EMPTY);
+  const [slotErrors, setSlotErrors] = useKeptState(scope, 'slotErrors', {});
   const [dragging, setDragging] = useState(null);
-  const [readings, setReadings] = useState([]);
-  const [drafts, setDrafts] = useState({});
-  const [answers, setAnswers] = useState({});
+  const [readings, setReadings] = useKeptState(scope, 'readings', []);
+  const [drafts, setDrafts] = useKeptState(scope, 'drafts', {});
+  const [answers, setAnswers] = useKeptState(scope, 'answers', {});
   const [activeField, setActiveField] = useState(null);
-  const [progress, setProgress] = useState({});
-  const [pages, setPages] = useState({});
-  const [shownPage, setShownPage] = useState({});
-  const [result, setResult] = useState(null);
-  const [saveError, setSaveError] = useState(null);
-  const flow = useRef(null);
+  const [progress, setProgress] = useKeptState(scope, 'progress', {});
+  const [pages, setPages] = useKeptState(scope, 'pages', {});
+  const [shownPage, setShownPage] = useKeptState(scope, 'shownPage', {});
+  const [result, setResult] = useKeptState(scope, 'result', null);
+  const [saveError, setSaveError] = useKeptState(scope, 'saveError', null);
+  const flow = keptRef(scope, 'flow');
 
-  useEffect(() => () => flow.current && closeFlow(flow.current), []);
+  // After a reload, picks the batch back up from the uploads the server already has
+  useEffect(() => {
+    restoreTasks();
+    const resume = taskOf(scope)?.resume;
+    if (!resume || keptValue(scope, 'step')) return;
+
+    flow.current ??= openFlow('reports.upload');
+    const restored = { ...EMPTY, ...Object.fromEntries(Object.entries(resume.uploads).map(([kind, upload]) => [kind, { name: upload.name, size: upload.size, uploadId: upload.id }])) };
+    setFiles(restored);
+    if (resume.po) setPoNumber(resume.po);
+
+    read(restored, resume.po);
+  }, []);
+
+  // A saved upload is forgotten once the page is left, so the next visit starts fresh
+  useEffect(() => () => {
+    if (keptValue(scope, 'step') !== 'done') return;
+
+    if (flow.current) closeFlow(flow.current);
+
+    clearScope(scope);
+  }, [scope, flow]);
 
   const pick = (kind, file) => {
     if (!file) return;
@@ -147,7 +179,7 @@ const UploadForm = ({ revisionOf, storageReady }) => {
     setReadings((current) => current.filter((reading) => reading.kind !== kind));
   };
 
-  const read = async () => {
+  const read = async (picked = files, po = poNumber.trim() || revisionOf) => {
     setStep('reading');
     setDrafts({});
     setAnswers({});
@@ -155,15 +187,51 @@ const UploadForm = ({ revisionOf, storageReady }) => {
     setProgress({});
     setSaveError(null);
     flow.current ??= openFlow('reports.upload');
-    const chosenFiles = Object.entries(files).filter(([, file]) => file);
-    const stored = await Promise.all(chosenFiles.map(([kind, file]) => storeAndRead(kind, file, flow.current, (state) => setProgress((current) => ({ ...current, [kind]: state })))));
-    setReadings(
-      chosenFiles.map(([kind, file], index) => {
-        const { error, upload, reading } = stored[index];
-        return error || !reading ? { kind, fileName: file.name, error: error ?? 'Nothing could be read from this file.' } : { ...reading, kind, fileName: file.name, upload };
+    const chosenFiles = Object.entries(picked).filter(([, file]) => file);
+    const task = { href: revisionOf ? `${PAGE}?po=${encodeURIComponent(revisionOf)}` : PAGE, page: PAGE, action: 'View', doneAction: 'Review documents' };
+    const started = {};
+    let finished = 0;
+    setTask(scope, {
+      ...task,
+      status: 'running',
+      poll: null,
+      title: `Reading ${chosenFiles.length} ${chosenFiles.length === 1 ? 'document' : 'documents'}${po ? ` for PO ${po}` : ''}`,
+      detail: chosenFiles.map(([, file]) => file.name).join(', '),
+      done: 0,
+      total: chosenFiles.length
+    });
+    // Once every file is in S3, the server can finish without this tab
+    const onStarted = (kind, file) => (id) => {
+      started[kind] = { id, name: file.name, size: file.size };
+      if (Object.keys(started).length < chosenFiles.length) return;
+
+      const ids = Object.values(started).map((upload) => upload.id).join(',');
+      setTask(scope, { poll: `/api/reports/uploads/progress?ids=${ids}`, resume: { po, uploads: started } });
+    };
+    const stored = await Promise.all(
+      chosenFiles.map(async ([kind, file]) => {
+        const outcome = await storeAndRead(kind, file, flow.current, (state) => setProgress((current) => ({ ...current, [kind]: state })), onStarted(kind, file));
+        setTask(scope, { done: ++finished });
+        return outcome;
       })
     );
+    const next = chosenFiles.map(([kind, file], index) => {
+      const { error, upload, reading } = stored[index];
+      return error || !reading ? { kind, fileName: file.name, error: error ?? 'Nothing could be read from this file.' } : { ...reading, kind, fileName: file.name, upload };
+    });
+    setReadings(next);
     setStep('review');
+
+    const failed = next.filter((reading) => reading.error).length;
+    const toCheck = next.reduce((count, reading) => count + (reading.error ? 0 : flaggedOf(reading).length), 0);
+    const found = po || [...new Set(next.map((reading) => reading.poNumber).filter(Boolean))].join(', ');
+    setTask(scope, {
+      ...task,
+      status: failed ? 'failed' : 'done',
+      title: `Documents read${found ? ` for PO ${found}` : ''}`,
+      detail: [failed && `${failed} couldn't be read`, toCheck && `${toCheck} ${toCheck === 1 ? 'value' : 'values'} to check by hand`].filter(Boolean).join(', ') || 'Ready to save and check',
+      action: 'Review documents'
+    });
   };
 
   const checks = readings.filter((reading) => !reading.error && (reading.source === 'scan' || flaggedOf(reading).length));
