@@ -4,9 +4,10 @@ import { TextractClient } from '@aws-sdk/client-textract';
 import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
 import { randomUUID } from 'node:crypto';
 
-const { REPORTS_AWS_REGION: region, REPORTS_BUCKET: bucket, REPORTS_ROLE_ARN: roleArn } = process.env;
+const { REPORTS_AWS_REGION: region, REPORTS_BUCKET: bucket, REPORTS_ROLE_ARN: roleArn, TEXTRACT_TOPIC_ARN: topicArn, TEXTRACT_PUBLISH_ROLE_ARN: publishRoleArn } = process.env;
 
 export const storage = { bucket, configured: Boolean(region && bucket && roleArn) };
+export const notifications = { topicArn, configured: Boolean(topicArn && publishRoleArn), channel: { SNSTopicArn: topicArn, RoleArn: publishRoleArn } };
 export const documentPrefix = (uploadId) => `documents/${uploadId}/`;
 
 /** Scopes a session to one upload's files */
@@ -15,7 +16,8 @@ const sessionPolicy = (prefix) =>
     Version: '2012-10-17',
     Statement: [
       { Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject'], Resource: `arn:aws:s3:::${bucket}/${prefix}*` },
-      { Effect: 'Allow', Action: ['textract:StartDocumentAnalysis', 'textract:GetDocumentAnalysis'], Resource: '*' }
+      { Effect: 'Allow', Action: ['textract:StartDocumentAnalysis', 'textract:GetDocumentAnalysis'], Resource: '*' },
+      ...(notifications.configured ? [{ Effect: 'Allow', Action: 'iam:PassRole', Resource: publishRoleArn }] : [])
     ]
   });
 
