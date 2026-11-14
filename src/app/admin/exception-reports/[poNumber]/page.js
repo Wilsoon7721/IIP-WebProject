@@ -1,8 +1,9 @@
+import { describeVariation, parseVariation } from '@/app/admin/exception-reports/modules/engine';
 import { Badge } from '@/components/DataTable';
 import { actionLabel, ActorName, formatDuration, OutcomeBadge, timeFormat } from '@/components/Observatory';
 import { getUser, hasPermission, requirePermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
-import { ArrowLeft, CircleAlert, CircleCheck, FileSpreadsheet, FileText, Info, Mail, Upload } from 'lucide-react';
+import { ArrowLeft, CircleAlert, CircleCheck, FileSpreadsheet, FileText, Info, Mail, Scale, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { connection } from 'next/server';
@@ -107,7 +108,7 @@ const ExceptionCard = ({ exception, canApprove }) => {
       <div className='flex flex-wrap items-center gap-2'>
         <Icon className={`size-4 shrink-0 ${blocking ? 'text-red-600' : 'text-amber-600'}`} />
         <span className='font-medium text-neutral-900'>{EXCEPTION_LABELS[exception.type] ?? exception.type}</span>
-        <Badge tone={blocking ? 'danger' : 'warning'}>{blocking ? 'Blocking' : 'Information'}</Badge>
+        <Badge tone={blocking ? 'danger' : 'warning'}>{blocking ? 'Blocking' : exception.type === 'QTY_MISMATCH' ? 'Within clause' : 'Information'}</Badge>
         {exception.status !== 'OPEN' && <Badge tone='brand'>{exception.status === 'ACCEPTED' ? 'Accepted' : 'Resolved'}</Badge>}
         {exception.stock_code && <code className='ml-auto font-mono text-xs text-neutral-500'>{exception.stock_code}</code>}
       </div>
@@ -141,6 +142,38 @@ const ExceptionCard = ({ exception, canApprove }) => {
         </div>
       )}
     </li>
+  );
+};
+
+/** The SC's tolerance, kept apart from the exceptions because it sets what counts as one */
+const VariationClause = ({ text, notes }) => {
+  const clause = parseVariation(text);
+  return (
+    <section className='mb-6 rounded-xl border border-neutral-200 bg-white p-4'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <Scale className='size-4 text-brand-600' />
+        <h2 className='text-sm font-semibold text-neutral-900'>Variation clause</h2>
+        <Badge tone={clause ? 'brand' : 'neutral'}>{clause ? `${describeVariation(clause)} quantity` : 'None'}</Badge>
+      </div>
+      {text && <p className='mt-2 text-sm text-neutral-700 italic'>{`"${text}"`}</p>}
+      <p className='mt-2 text-sm text-neutral-600'>
+        {clause
+          ? `Quantities on the Sales Contract within ${
+            describeVariation(clause)
+          } of the PO show as "Within clause" and don't block the order. Beyond that, they're blocking. Unit prices must always match, and the same tolerance applies to the shipped quantity later.`
+          : 'The Sales Contract has no variation clause, so its quantities must match the PO exactly.'}
+      </p>
+      {notes.length > 0 && (
+        <ul className='mt-3 space-y-1.5'>
+          {notes.map((note) => (
+            <li key={note.id} className='flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900'>
+              <Info className='mt-0.5 size-4 shrink-0 text-amber-600' />
+              {note.message}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 };
 
@@ -234,6 +267,7 @@ const OrderTally = async ({ params }) => {
 
   const byKind = Object.fromEntries(documents.map((document) => [document.kind, document]));
   const rows = pairLines(lines);
+  const lineExceptions = exceptions.filter((exception) => exception.type !== 'VARIATION_CLAUSE');
   const open = exceptions.filter((exception) => exception.status === 'OPEN');
   const blocking = open.filter((exception) => exception.severity === 'BLOCKING').length;
 
@@ -315,11 +349,13 @@ const OrderTally = async ({ params }) => {
         {DOCUMENTS.map(({ kind, label, icon }) => <DocumentCard key={kind} label={label} icon={icon} document={byKind[kind]} />)}
       </div>
 
-      {exceptions.length > 0 && (
+      {byKind.SC && <VariationClause text={byKind.SC.variation_text} notes={exceptions.filter((exception) => exception.type === 'VARIATION_CLAUSE')} />}
+
+      {lineExceptions.length > 0 && (
         <section className='mb-6'>
           <h2 className='mb-3 text-sm font-semibold text-neutral-900'>Exceptions</h2>
           <ul className='space-y-3'>
-            {exceptions.map((exception) => <ExceptionCard key={exception.id} exception={exception} canApprove={canApprove} />)}
+            {lineExceptions.map((exception) => <ExceptionCard key={exception.id} exception={exception} canApprove={canApprove} />)}
           </ul>
         </section>
       )}

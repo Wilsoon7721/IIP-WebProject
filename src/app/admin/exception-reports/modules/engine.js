@@ -8,6 +8,20 @@ const describe = (line) => line.stock_code ?? [line.grade, line.gsm && `${number
 const month = (value) => (value ? new Date(value).toLocaleString('en-SG', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : null);
 const sameMonth = (a, b) => String(a).slice(0, 7) === String(b).slice(0, 7);
 
+/** Tolerance from a Sales Contract clause such as "+/- 10% in quantity and amount" */
+export const parseVariation = (text) => {
+  const clause = String(text ?? '').toUpperCase();
+  const both = clause.match(/(?:\+\s*\/\s*-|±|PLUS\s+OR\s+MINUS|MORE\s+OR\s+LESS)(?:\s+OF)?\s*(\d+(?:\.\d+)?)\s*%/);
+  const plus = clause.match(/(?:\+|PLUS|UP\s+TO)(?:\s+OF)?\s*(\d+(?:\.\d+)?)\s*%/);
+  const minus = clause.match(/(?:-|MINUS)(?:\s+OF)?\s*(\d+(?:\.\d+)?)\s*%/);
+  const found = both ?? plus ?? minus;
+  if (!found) return null;
+
+  const option = /BUYER'?S?\s+OPTION/.test(clause) ? 'buyer' : /SELLER'?S?\s+OPTION/.test(clause) ? 'seller' : null;
+  return { percent: Number(found[1]), above: Boolean(both || plus), below: Boolean(both || minus), option, text: String(text).trim() };
+};
+export const describeVariation = (clause) => (clause ? `${clause.above && clause.below ? '±' : clause.above ? '+' : '-'}${clause.percent}%` : 'none');
+
 /** Pairs each line with one unused candidate, trying matchers in order */
 const pair = (lines, candidates, matchers) => {
   const used = new Set();
@@ -24,8 +38,8 @@ const pair = (lines, candidates, matchers) => {
   return { pairs, unmatched: candidates.filter((candidate) => !used.has(candidate.id)) };
 };
 
-/** PO against SC is blocking; re-order against PO and the variation clause are information */
-export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }) => {
+/** PO against SC is blocking unless the SC's own clause covers the quantity; re-order against PO is information */
+export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }, { previousClause = null } = {}) => {
   const exceptions = [];
   const matches = [];
   const add = (exception) => exceptions.push({ severity: 'BLOCKING', status: 'OPEN', ...exception });
@@ -37,8 +51,14 @@ export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }) => {
       const [expected, actual] = [month(po.shipment_month), month(sc.shipment_month)];
       add({ type: 'DATE_MISMATCH', field: 'shipment_month', expected, actual, message: `The Sales Contract ships in ${actual}, but the PO asks for ${expected}.` });
     }
-    if (sc.variation_text)
-      add({ type: 'VARIATION_CLAUSE', severity: 'INFO', field: 'variation_text', expected: null, actual: sc.variation_text, message: 'The Sales Contract allows a variation in quantity and amount.' });
+
+    const clause = parseVariation(sc.variation_text);
+    const before = parseVariation(previousClause);
+    const clauseFlag = (message) => add({ type: 'VARIATION_CLAUSE', severity: 'INFO', field: 'variation_text', expected: previousClause, actual: sc.variation_text, message });
+    if (!clause && before) clauseFlag(`This Sales Contract has no variation clause, but the seller's last one allowed ${describeVariation(before)}. Quantities must match exactly.`);
+    else if (clause && before && describeVariation(clause) !== describeVariation(before)) clauseFlag(`The clause changed from ${describeVariation(before)} on the seller's last Sales Contract to ${describeVariation(clause)}.`);
+    if (clause && !(clause.above && clause.below)) clauseFlag(`The clause only allows the quantity to go ${clause.above ? 'up' : 'down'} by ${clause.percent}%.`);
+    if (clause?.option === 'buyer') clauseFlag("The variation is at the buyer's option, so OVOL decides whether to take it.");
 
     const { pairs, unmatched } = pair(po.lines, sc.lines, [(line, candidate) => sizeKey(line) === sizeKey(candidate) && (!line.grade || !candidate.grade || line.grade === candidate.grade), (line, candidate) => sizeKey(line) === sizeKey(candidate)]);
     for (const [poLine, scLine] of pairs) {
@@ -49,8 +69,15 @@ export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }) => {
 
       matches.push([scLine.id, poLine.id]);
       const ids = { po_line_id: poLine.id, sc_line_id: scLine.id };
-      if (number(poLine.quantity) !== number(scLine.quantity))
-        add({ type: 'QTY_MISMATCH', field: 'quantity', ...ids, expected: quantity(poLine), actual: quantity(scLine), message: `The Sales Contract quantity (${quantity(scLine)}) does not match the PO (${quantity(poLine)}).` });
+      const [ordered, contracted] = [number(poLine.quantity), number(scLine.quantity)];
+      if (ordered !== contracted) {
+        const change = ordered ? ((contracted - ordered) / ordered) * 100 : Infinity;
+        const shown = `${Math.abs(change).toFixed(1).replace(/\.0$/, '')}% ${change > 0 ? 'above' : 'below'} the PO`;
+        const covered = clause && Math.abs(change) <= clause.percent + 1e-9 && (change > 0 ? clause.above : clause.below);
+        const detail = { type: 'QTY_MISMATCH', field: 'quantity', ...ids, expected: quantity(poLine), actual: quantity(scLine) };
+        if (covered) add({ ...detail, severity: 'INFO', message: `The Sales Contract quantity is ${shown}, within its ${describeVariation(clause)} clause. Confirm the supplier meant to contract a different quantity.` });
+        else add({ ...detail, message: `The Sales Contract quantity is ${shown}${clause ? `, beyond its ${describeVariation(clause)} clause` : '. There is no variation clause, so it must match exactly'}.` });
+      }
       if (number(poLine.unit_price) !== number(scLine.unit_price)) {
         const [expected, actual] = [price(poLine, po.currency), price(scLine, sc.currency)];
         add({ type: 'PRICE_MISMATCH', field: 'unit_price', ...ids, expected, actual, message: `The Sales Contract price (${actual}) does not match the PO (${expected}).` });
