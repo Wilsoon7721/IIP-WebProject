@@ -32,6 +32,9 @@
   "lint-staged": {
     "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}": "wlint"
   },
+  "overrides": {
+    "minimatch": "^11.0.8"
+  },
   "allowScripts": {
     "@wilsoon/eslint-config@*": true,
     "dprint@0.57.4": true
