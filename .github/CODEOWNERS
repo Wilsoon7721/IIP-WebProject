@@ -18,10 +18,3 @@
 /src/lib/audit.js                @Wilsoon7721
 /src/components/Clickstream.jsx  @Wilsoon7721
 /src/components/Observatory.jsx  @Wilsoon7721
-
-# Misc Files
-/src/*                           @Wilsoon7721
-/src/app/*.js                    @Wilsoon7721
-wilsoon-env.config.json          @Wilsoon7721
-dprint.json                      @Wilsoon7721
-eslint.config.mjs                @Wilsoon7721

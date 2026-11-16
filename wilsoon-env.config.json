@@ -32,8 +32,5 @@
       "keyid": "2c06ca5b8ef31cb1",
       "pubkey": "wenv1vacztq6fzj3bmxhz27ykibnkmgzliyrr35x4enf4lc2f77s2yifsybwklm"
     }
-  ],
-  "features": {
-    "allowSharing": true
-  }
+  ]
 }
