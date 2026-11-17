@@ -1,3 +1,4 @@
+import BackgroundTasks from '@/components/BackgroundTasks';
 import Clickstream from '@/components/Clickstream';
 import Sidebar from '@/components/Sidebar';
 import { getCurrentUser } from '@/lib/auth';
@@ -37,6 +38,9 @@ const RootLayout = ({ children }) => {
           </Suspense>
         </div>
         <main className='flex flex-1 flex-col lg:pl-64 has-[[data-standalone]]:lg:pl-0'>
+          <Suspense>
+            <BackgroundTasks />
+          </Suspense>
           <div className='flex w-full flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 lg:py-10 2xl:px-12 has-[[data-standalone]]:p-0'>{children}</div>
         </main>
         {isStaging && (

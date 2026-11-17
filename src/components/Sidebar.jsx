@@ -3,12 +3,17 @@
 import { flush } from '@/components/Clickstream';
 import { grants } from '@/lib/permission-nodes';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, KeyRound, LogIn, LogOut, Menu, MousePointerClick, ScrollText, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
+import { ChevronDown, ClipboardCheck, FileWarning, KeyRound, LogIn, LogOut, Menu, MousePointerClick, ScrollText, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 
 const NAVIGATION = [
+  {
+    label: 'Purchasing',
+    icon: ClipboardCheck,
+    items: [{ href: '/admin/exception-reports', label: 'Exception Reports', icon: FileWarning, permission: 'reports.read' }]
+  },
   {
     label: 'Administration',
     icon: ShieldUser,
