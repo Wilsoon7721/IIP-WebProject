@@ -122,65 +122,124 @@ CREATE TABLE observatory.clickstream_events (
 
 --- Exception Reports
 
-CREATE TYPE reports.po_status AS ENUM ('AWAITING_SC', 'EXCEPTIONS_FLAGGED', 'APPROVED_ERP_SYNCED');
-CREATE TYPE reports.exception_type AS ENUM ('PRICE_MISMATCH', 'QTY_MISMATCH', 'DATE_MISMATCH', 'MISSING_ITEM', 'EXTRA_ITEM');
-CREATE TYPE reports.exception_severity AS ENUM ('AUTO_APPROVED', 'REQUIRES_REVIEW');
-CREATE TYPE reports.exception_status AS ENUM ('PENDING', 'OVERRIDDEN', 'REVISED_BY_SUPPLIER');
+CREATE TYPE reports.order_status AS ENUM ('AWAITING_SC', 'EXCEPTIONS', 'CLEARED', 'SENT_TO_ERP');
+CREATE TYPE reports.document_kind AS ENUM ('REORDER', 'PO', 'SC');
+CREATE TYPE reports.exception_type AS ENUM ('PRICE_MISMATCH', 'QTY_MISMATCH', 'CURRENCY_MISMATCH', 'DATE_MISMATCH', 'MISSING_ITEM', 'EXTRA_ITEM', 'REORDER_QTY_DIFF', 'NOT_ON_PO', 'VARIATION_CLAUSE');
+CREATE TYPE reports.exception_severity AS ENUM ('BLOCKING', 'INFO');
+CREATE TYPE reports.exception_status AS ENUM ('OPEN', 'ACCEPTED', 'RESOLVED');
+CREATE TYPE reports.read_status AS ENUM ('PENDING', 'READING', 'READ', 'FAILED', 'NOT_NEEDED');
 
-CREATE TABLE reports.purchase_orders (
+CREATE TABLE reports.orders (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     po_number VARCHAR(100) UNIQUE NOT NULL,
+    supplier_code VARCHAR(50),
     supplier_name VARCHAR(255) NOT NULL,
-    status reports.po_status DEFAULT 'AWAITING_SC',
-    created_by UUID REFERENCES auth.users(id),
+    status reports.order_status NOT NULL DEFAULT 'AWAITING_SC',
+    created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE reports.documents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    order_id UUID NOT NULL REFERENCES reports.orders(id) ON DELETE CASCADE,
+    kind reports.document_kind NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    reference VARCHAR(100),
+    issued_on DATE,
+    seller_name VARCHAR(255),
+    currency VARCHAR(3),
+    shipment_text VARCHAR(255),
+    shipment_month DATE,
+    variation_text TEXT,
+    notes TEXT,
+    file_name VARCHAR(255),
+    raw_ciphertext TEXT,
+    raw_encrypted_dek VARCHAR(255),
+    uploaded_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    uploaded_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    superseded_at TIMESTAMP WITH TIME ZONE,
+    UNIQUE (order_id, kind, revision)
+);
+
+CREATE TABLE reports.document_lines (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    document_id UUID NOT NULL REFERENCES reports.documents(id) ON DELETE CASCADE,
+    line_no INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    stock_code VARCHAR(100),
+    grade VARCHAR(255),
+    gsm NUMERIC(6, 1),
+    width_mm NUMERIC(8, 1),
+    length_mm NUMERIC(8, 1),
+    quantity NUMERIC(12, 3),
+    unit VARCHAR(20),
+    unit_price NUMERIC(14, 4),
+    currency VARCHAR(3),
+    matched_line_id UUID REFERENCES reports.document_lines(id) ON DELETE SET NULL,
+    UNIQUE (document_id, line_no)
+);
+
+CREATE TABLE reports.item_aliases (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    alias VARCHAR(255) NOT NULL,
+    grade VARCHAR(255) NOT NULL,
+    supplier_code VARCHAR(50),
+    created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE reports.po_line_items (
+CREATE TABLE reports.checks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    po_id UUID REFERENCES reports.purchase_orders(id) ON DELETE CASCADE,
-    product_code VARCHAR(100) NOT NULL,
-    description TEXT,
-    expected_qty INTEGER NOT NULL,
-    expected_price DECIMAL(12, 2) NOT NULL,
-    currency VARCHAR(3) DEFAULT 'SGD',
-    expected_delivery_date DATE
-);
-
-CREATE TABLE reports.supplier_confirmations (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    po_id UUID REFERENCES reports.purchase_orders(id) ON DELETE CASCADE,
-    sc_reference VARCHAR(100) NOT NULL,
-    encrypted_raw_payload TEXT,
-    -- encrypted raw data like JSON?
-    encrypted_dek VARCHAR(255),
-    received_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE reports.sc_line_items (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    sc_id UUID REFERENCES reports.supplier_confirmations(id) ON DELETE CASCADE,
-    product_code VARCHAR(100) NOT NULL,
-    description TEXT,
-    confirmed_qty INTEGER NOT NULL,
-    confirmed_price DECIMAL(12, 2) NOT NULL,
-    currency VARCHAR(3) DEFAULT 'SGD',
-    confirmed_delivery_date DATE
+    order_id UUID NOT NULL REFERENCES reports.orders(id) ON DELETE CASCADE,
+    flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    reorder_document_id UUID REFERENCES reports.documents(id) ON DELETE SET NULL,
+    po_document_id UUID REFERENCES reports.documents(id) ON DELETE SET NULL,
+    sc_document_id UUID REFERENCES reports.documents(id) ON DELETE SET NULL,
+    run_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    ran_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    blocking_count INTEGER NOT NULL DEFAULT 0,
+    info_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE reports.exceptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    po_id UUID REFERENCES reports.purchase_orders(id) ON DELETE CASCADE,
-    po_line_item_id UUID REFERENCES reports.po_line_items(id) ON DELETE CASCADE,
-    -- Can be NULL if it's an EXTRA_ITEM
-    sc_line_item_id UUID REFERENCES reports.sc_line_items(id) ON DELETE CASCADE,
-    -- Can be NULL if it's a MISSING_ITEM
-    error_type reports.exception_type NOT NULL,
+    check_id UUID NOT NULL REFERENCES reports.checks(id) ON DELETE CASCADE,
+    order_id UUID NOT NULL REFERENCES reports.orders(id) ON DELETE CASCADE,
+    type reports.exception_type NOT NULL,
     severity reports.exception_severity NOT NULL,
-    status reports.exception_status DEFAULT 'PENDING',
-    resolved_by UUID REFERENCES auth.users(id),
+    field VARCHAR(50),
+    reorder_line_id UUID REFERENCES reports.document_lines(id) ON DELETE SET NULL,
+    po_line_id UUID REFERENCES reports.document_lines(id) ON DELETE SET NULL,
+    sc_line_id UUID REFERENCES reports.document_lines(id) ON DELETE SET NULL,
+    expected TEXT,
+    actual TEXT,
+    message TEXT NOT NULL,
+    status reports.exception_status NOT NULL DEFAULT 'OPEN',
+    resolution_note TEXT,
+    resolved_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
     resolved_at TIMESTAMP WITH TIME ZONE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE reports.uploads (
+    id UUID PRIMARY KEY,
+    kind reports.document_kind NOT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    content_type VARCHAR(100) NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    storage_key VARCHAR(255) UNIQUE NOT NULL,
+    uploaded_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    uploaded_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    upload_flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    read_status reports.read_status NOT NULL DEFAULT 'PENDING',
+    read_flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    textract_job_id VARCHAR(64),
+    page_count INTEGER,
+    read_at TIMESTAMP WITH TIME ZONE,
+    has_text BOOLEAN,
+    reading JSONB,
+    document_id UUID REFERENCES reports.documents(id) ON DELETE SET NULL
 );
 
 --- Indexes
@@ -206,12 +265,14 @@ CREATE INDEX idx_clickstream_flow ON observatory.clickstream_events(flow_id, seq
 CREATE INDEX idx_flows_user_started ON observatory.flows(user_id, started_at DESC);
 
 -- Exception Report
-CREATE INDEX idx_po_line_items_po_id ON reports.po_line_items(po_id);
-CREATE INDEX idx_supplier_confirmations_po_id ON reports.supplier_confirmations(po_id);
-CREATE INDEX idx_sc_line_items_sc_id ON reports.sc_line_items(sc_id);
-CREATE INDEX idx_po_line_items_product_code ON reports.po_line_items(product_code);
-CREATE INDEX idx_sc_line_items_product_code ON reports.sc_line_items(product_code);
-CREATE INDEX idx_exceptions_po_status ON reports.exceptions(po_id, status);
+CREATE INDEX idx_orders_status ON reports.orders(status, updated_at DESC);
+CREATE INDEX idx_documents_order ON reports.documents(order_id, kind, revision DESC);
+CREATE INDEX idx_document_lines_document ON reports.document_lines(document_id, line_no);
+CREATE INDEX idx_document_lines_stock_code ON reports.document_lines(stock_code);
+CREATE UNIQUE INDEX idx_item_aliases_alias ON reports.item_aliases(lower(alias), COALESCE(supplier_code, ''));
+CREATE INDEX idx_checks_order ON reports.checks(order_id, ran_at DESC);
+CREATE INDEX idx_exceptions_order_status ON reports.exceptions(order_id, status);
+CREATE INDEX idx_exceptions_check ON reports.exceptions(check_id);
 
 --- Permissions
 
@@ -232,5 +293,8 @@ INSERT INTO auth.permissions (action_name, description) VALUES
     ('roles.edit.*', 'Every roles.edit permission'),
     ('roles.delete', 'Delete roles below your own priority'),
     ('permissions.read', 'View registered permissions'),
-    ('permissions.write', 'Register, edit and delete permissions')
+    ('permissions.write', 'Register, edit and delete permissions'),
+    ('reports.read', 'View exception reports and their orders'),
+    ('reports.review', 'Upload order documents and run checks'),
+    ('reports.approve', 'Accept exceptions and clear orders for the ERP')
 ON CONFLICT (action_name) DO NOTHING;

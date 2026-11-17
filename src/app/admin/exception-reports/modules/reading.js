@@ -1,0 +1,293 @@
+import { inflateRawSync } from 'node:zlib';
+
+const CONFIRM_BELOW = 90;
+const MAX_INFLATED = 20 * 1024 * 1024;
+const CURRENCY = /\b(USD|SGD|MYR|EUR|JPY|CNY|RMB)\b/;
+const UNIT = /\b(M\/?TONS?|MTS?|TNE|TONNES?|TONS?|KGS?)\b/i;
+const GSM = /(\d{2,3}(?:\.\d+)?)\s*(?:G\/?SM|GSM|G\/M2|GM2|GMS?|GRAMS?)\b/gi;
+const SIZE_MM = /(\d{2,4}(?:\.\d+)?)\s*(?:MM)?\s*[X×*]\s*(\d{2,4}(?:\.\d+)?)\s*MM\b/gi;
+const SIZE_IN = /(\d{1,2}(?:\.\d+)?)\s*[X×*]\s*(\d{1,2}(?:\.\d+)?)\s*(?:"|''|”|IN(?:CH(?:ES)?)?\b)/gi;
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const COMPANY = /\b(SDN\.?\s*BHD|PTE\.?\s*LTD|CO\.?,?\s*LTD|LIMITED|LTD|INC|CORP(?:ORATION)?|TRADING|GMBH)\b/i;
+
+/** Column roles by header text; order matters so "USD/MT" is a price */
+const ROLES = [
+  ['amount', /AMOUNT|TOTAL|VALUE|\bSUM\b/],
+  ['price', /PRICE|RATE|\bU\/?P\b|[A-Z]{3}\s*\/\s*(?:MT|TON|M\/TON)|PER\s+(?:MT|TON)/],
+  ['quantity', /QTY|QUANTITY|M\/?TONS?\b|\bMTS?\b|\bTNE\b|TONNES?|\bTONS?\b/],
+  ['code', /STOCK|CODE|ITEM\s*NO|SKU/],
+  ['description', /DESC|PARTICULAR|PRODUCT|ITEM|SPECIFICATION|GRADE|COMMODITY/]
+];
+const roleOf = (header) => ROLES.find(([, pattern]) => pattern.test(header.toUpperCase()))?.[0] ?? null;
+
+const round = (value, places = 3) => Math.round(value * 10 ** places) / 10 ** places;
+const money = (value) => value.toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+/** A plain number, ignoring currency and units; null when unreadable */
+export const toNumber = (text) => {
+  const cleaned = String(text ?? '').toUpperCase().replace(new RegExp(`${CURRENCY.source}|${UNIT.source}`, 'gi'), '').replace(/[\s$]/g, '');
+  return /^\d{1,3}(,\d{3})+(\.\d+)?$|^\d+(\.\d+)?$/.test(cleaned) ? Number(cleaned.replaceAll(',', '')) : null;
+};
+const unitOf = (...texts) => {
+  const found = texts.map((text) => String(text ?? '').match(UNIT)?.[1]).find(Boolean);
+  return found ? (/^KG/i.test(found) ? 'KG' : 'MT') : null;
+};
+const currencyOf = (...texts) => texts.map((text) => String(text ?? '').toUpperCase().match(CURRENCY)?.[1]).find(Boolean) ?? null;
+
+/** Grade, GSM and size from a description, with grade aliases applied */
+const describe = (text, aliases) => {
+  const upper = text.toUpperCase();
+  const gsm = [...text.matchAll(GSM)][0];
+  const mm = [...text.matchAll(SIZE_MM)][0];
+  const inches = [...text.matchAll(SIZE_IN)][0];
+  const [width, length] = mm ? [Number(mm[1]), Number(mm[2])] : inches ? [Math.round(Number(inches[1]) * 25.4), Math.round(Number(inches[2]) * 25.4)] : [null, null];
+  const written = text.replace(GSM, ' ').replace(SIZE_MM, ' ').replace(SIZE_IN, ' ').replace(/[;,]/g, ' ').replace(/\s+/g, ' ').trim();
+  const alias = aliases.find(({ alias }) => upper.includes(alias.toUpperCase()));
+  return {
+    written: { grade: written || null, gsm: gsm?.[0] ?? null, size: mm?.[0] ?? inches?.[0] ?? null },
+    grade: alias?.grade ?? (written.toUpperCase() || null),
+    gsm: gsm ? Number(gsm[1]) : null,
+    width,
+    length
+  };
+};
+
+/** One line, shaped for both the review screen and the database */
+const makeLine = ({ lineNo, code, description, quantityText, priceText, unit, currency, aliases }) => {
+  const item = describe(description, aliases);
+  const quantity = toNumber(quantityText);
+  const price = toNumber(priceText);
+  return {
+    lineNo,
+    written: { code: code || null, ...item.written, quantity: quantityText || null, price: priceText || null },
+    standard: {
+      code: code || null,
+      grade: item.grade,
+      gsm: item.gsm == null ? null : `${item.gsm} g/m²`,
+      size: item.width ? `${item.width} x ${item.length} mm` : null,
+      quantity: quantity == null ? null : `${round(quantity)} ${unit ?? 'MT'}`,
+      price: price == null ? null : `${currency ?? ''} ${money(price)}`.trim()
+    },
+    value: { stock_code: code || null, description, grade: item.grade, gsm: item.gsm, width_mm: item.width, length_mm: item.length, quantity, unit: unit ?? 'MT', unit_price: price, currency }
+  };
+};
+
+/** Header details from the text lines */
+const readDetails = (lines, kind) => {
+  const find = (pattern) => lines.map((line) => line.match(pattern)).find(Boolean);
+  const poNumber = find(/(?:\bP\.?\s?O\b\.?|PURCHASE\s+ORDER|\bORDER)\s*(?:NO\.?|NUMBER|#)?\s*[:.-]?\s*(\d{4,})/i)?.[1] ?? null;
+  const contract = find(/(?:CONTRACT|\bS\/?C)\s*(?:NO\.?|NUMBER|#|REF\.?)\s*[:.-]?\s*([A-Z0-9][A-Z0-9/-]{2,})/i)?.[1] ?? null;
+  const labelled = find(/^(?:SELLER|SUPPLIER|VENDOR|SOLD BY)\s*[:.-]\s*(.+)$/i)?.[1];
+  const party = (labelled ?? lines.find((line) => COMPANY.test(line) && !/OVOL/i.test(line)) ?? null)?.trim().slice(0, 255) ?? null;
+  const counts = lines.flatMap((line) => [...line.toUpperCase().matchAll(new RegExp(CURRENCY.source, 'g'))].map((match) => match[1]));
+  const currency = counts.sort((a, b) => counts.filter((c) => c === b).length - counts.filter((c) => c === a).length)[0] ?? null;
+  const shipmentText = lines.find((line) => /\b(ETD|SHIPMENT|DELIVERY)\b/i.test(line))?.replace(/^\s*(SHIPMENT|DELIVERY)\b[\s:.-]*/i, '').trim().slice(0, 255) || null;
+  const month = shipmentText?.toUpperCase().match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?\s*(20\d{2})\b/);
+  const variationText = lines.find((line) => /(\+\s*\/?\s*-?|±|PLUS|MINUS|MORE OR LESS|UP TO)(\s+OF)?\s*\d+(\.\d+)?\s*%/i.test(line) && /QUANTIT|AMOUNT|TOLERANCE|VARIATION|MORE OR LESS/i.test(line))?.trim() ?? null;
+  return {
+    poNumber,
+    reference: kind === 'SC' ? contract : kind === 'PO' ? poNumber : null,
+    party,
+    currency,
+    shipmentText,
+    shipmentMonth: month ? `${month[2]}-${String(MONTHS.indexOf(month[1]) + 1).padStart(2, '0')}-01` : null,
+    variationText
+  };
+};
+
+/** Whether a value is accepted, confirmed or entered by hand */
+const routeField = (field) => {
+  if (field.value == null) return { ...field, route: 'enter', reason: field.reason ?? "Couldn't read this value" };
+  if (field.reason) return { ...field, route: 'confirm' };
+  if (field.confidence < CONFIRM_BELOW) return { ...field, route: 'confirm', reason: field.confidence < 60 ? 'Hard to read' : 'Low confidence in this value' };
+
+  return { ...field, route: 'accept' };
+};
+
+/** Textract blocks to lines, plus located, scored fields for each number */
+export const parseTextract = (blocks, { kind, hasText, aliases }) => {
+  const byId = new Map(blocks.map((block) => [block.Id, block]));
+  const children = (block) => (block.Relationships ?? []).filter((relation) => relation.Type === 'CHILD').flatMap((relation) => relation.Ids).map((id) => byId.get(id)).filter(Boolean);
+  const words = (cell) => children(cell).filter((block) => block.BlockType === 'WORD');
+  const textOf = (cell) => (cell ? words(cell).map((word) => word.Text).join(' ').trim() : '');
+  const lineTexts = blocks.filter((block) => block.BlockType === 'LINE').map((block) => block.Text);
+  const details = readDetails(lineTexts, kind);
+
+  const lines = [];
+  const fields = [];
+  let amounts = 0;
+  for (const table of blocks.filter((block) => block.BlockType === 'TABLE')) {
+    const grid = new Map();
+    for (const cell of children(table).filter((block) => block.BlockType === 'CELL')) grid.set(cell.RowIndex, { ...grid.get(cell.RowIndex), [cell.ColumnIndex]: cell });
+    const rowNumbers = [...grid.keys()].sort((a, b) => a - b);
+    const headerRows = rowNumbers.filter((row) => Object.values(grid.get(row)).some((cell) => cell.EntityTypes?.includes('COLUMN_HEADER')));
+    const headers = headerRows.length ? headerRows : rowNumbers.slice(0, 1);
+    const columns = {};
+    for (const row of headers) for (const [column, cell] of Object.entries(grid.get(row))) columns[column] = `${columns[column] ?? ''} ${textOf(cell)}`.trim();
+    const roles = Object.fromEntries(Object.entries(columns).map(([column, header]) => [roleOf(header), Number(column)]).filter(([role]) => role).reverse());
+    if (!roles.quantity) continue;
+
+    for (const row of rowNumbers.filter((number) => !headers.includes(number))) {
+      const cells = grid.get(row);
+      const at = (role) => (roles[role] ? cells[roles[role]] : null);
+      const description = roles.description ? textOf(at('description')) : Object.entries(cells).filter(([column]) => !Object.values(roles).includes(Number(column))).map(([, cell]) => textOf(cell)).join(' ').trim();
+      const field = (role, n, label) => {
+        const cell = at(role);
+        const read = textOf(cell);
+        const scores = cell ? words(cell).map((word) => word.Confidence) : [];
+        const confidence = scores.length ? Math.min(...scores) : 0;
+        return { id: `line-${n}-${role}`, line: n, key: role, label, read, value: toNumber(read), confidence: round(confidence, 1), page: cell?.Page ?? 1, polygon: cell?.Geometry?.Polygon ?? null };
+      };
+
+      if (/\bTOTAL\b/i.test(description) && roles.amount) {
+        const total = field('amount', 'total', 'Contract total');
+        const reason = total.value != null && amounts && Math.abs(total.value - amounts) > 0.01 ? `Lines add up to ${money(amounts)}` : undefined;
+        if (textOf(at('amount'))) fields.push(routeField({ ...total, id: 'total', reason, expect: amounts ? { value: round(amounts, 2), working: 'the sum of the lines' } : null }));
+
+        continue;
+      }
+      if (!textOf(at('quantity'))) continue;
+
+      const n = lines.length + 1;
+      const quantity = field('quantity', n, `Line ${n} quantity`);
+      const price = field('price', n, `Line ${n} unit price`);
+      const unit = unitOf(quantity.read, columns[roles.quantity]) ?? 'MT';
+      const currency = currencyOf(price.read, columns[roles.price]) ?? details.currency;
+      lines.push(makeLine({ lineNo: n, code: textOf(at('code')), description, quantityText: quantity.read, priceText: price.read, unit, currency, aliases }));
+      fields.push(routeField(quantity));
+      if (roles.price) fields.push(routeField(price));
+      if (roles.amount) {
+        const amount = field('amount', n, `Line ${n} amount`);
+        const expected = quantity.value != null && price.value != null ? round(quantity.value * price.value, 2) : null;
+        const adds = amount.value == null || expected == null || Math.abs(amount.value - expected) <= Math.max(0.01, expected * 0.005);
+        fields.push(routeField({ ...amount, expect: expected == null ? null : { value: expected, working: `${quantity.value} x ${price.value}` }, reason: adds ? undefined : `Doesn't equal ${quantity.value} x ${price.value} = ${money(expected)}` }));
+        amounts += amount.value ?? expected ?? 0;
+      }
+    }
+  }
+
+  const pages = blocks.filter((block) => block.BlockType === 'PAGE').length;
+  const reading = { kind, source: hasText ? 'text' : 'scan', pages, ...details, lines, fields };
+  return lines.length ? reading : { ...reading, error: 'No line items were found in this document.' };
+};
+
+/** Spreadsheet rows to lines, finding the header row by name */
+export const parseRows = (rows, { kind, aliases }) => {
+  const headerIndex = rows.findIndex((row) => row.map(roleOf).includes('quantity') && row.map(roleOf).filter(Boolean).length >= 2);
+  const details = readDetails(rows.map((row) => row.join(' ')), kind);
+  if (headerIndex === -1) return { kind, source: 'spreadsheet', ...details, lines: [], fields: [], error: 'No column of quantities was found in this sheet.' };
+
+  const header = rows[headerIndex];
+  const roles = Object.fromEntries(header.map((title, column) => [roleOf(title), column]).filter(([role]) => role).reverse());
+  const lines = rows
+    .slice(headerIndex + 1)
+    .filter((row) => toNumber(row[roles.quantity]) != null && !/\bTOTAL\b/i.test(row.join(' ')))
+    .map((row, index) =>
+      makeLine({
+        lineNo: index + 1,
+        code: row[roles.code]?.trim(),
+        description: (roles.description == null ? '' : row[roles.description] ?? '').trim(),
+        quantityText: row[roles.quantity]?.trim(),
+        priceText: row[roles.price]?.trim(),
+        unit: unitOf(row[roles.quantity], header[roles.quantity]) ?? 'MT',
+        currency: currencyOf(row[roles.price], header[roles.price]) ?? details.currency,
+        aliases
+      })
+    );
+  return { kind, source: 'spreadsheet', ...details, lines, fields: [], ...(!lines.length && { error: 'No line items were found in this sheet.' }) };
+};
+
+/** Reads non-Textract files; null means send it to Textract */
+export const readLocally = (extension, body, { kind, aliases }) => {
+  if (extension === 'eml' || extension === 'msg') return { kind, source: 'email', lines: [], fields: [], error: "Emails can't be read yet. Upload the PDF attached to the email instead." };
+  if (extension === 'xls') return { kind, source: 'spreadsheet', lines: [], fields: [], error: 'Old .xls files can’t be read. Save it as .xlsx and upload it again.' };
+  if (extension !== 'csv' && extension !== 'xlsx') return null;
+
+  try {
+    if (extension === 'csv') return parseRows(readCsv(body), { kind, aliases });
+
+    const sheets = readXlsx(body);
+    const readings = sheets.map((sheet) => ({ ...parseRows(sheet.rows, { kind, aliases }), sheet: sheet.name }));
+    return readings.find((reading) => !reading.error) ?? { ...readings[0], error: `No sheet has a table with a quantity column${sheets.length > 1 ? ` (checked ${sheets.map((sheet) => sheet.name).join(', ')})` : ''}.` };
+  } catch {
+    return { kind, source: 'spreadsheet', lines: [], fields: [], error: "This sheet couldn't be read. Check that it opens, then upload it again." };
+  }
+};
+
+/** RFC 4180 CSV */
+export const readCsv = (buffer) => {
+  const rows = [[]];
+  let cell = '';
+  let quoted = false;
+  const text = buffer.toString('utf8').replace(/^﻿/, '');
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quoted) {
+      if (char === '"' && text[index + 1] === '"') cell += text[++index];
+      else if (char === '"') quoted = false;
+      else cell += char;
+    } else if (char === '"') quoted = true;
+    else if (char === ',') {
+      rows.at(-1).push(cell);
+      cell = '';
+    } else if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[index + 1] === '\n') index++;
+
+      rows.at(-1).push(cell);
+      cell = '';
+      rows.push([]);
+    } else cell += char;
+  }
+  rows.at(-1).push(cell);
+  return rows.filter((row) => row.some((value) => value.trim()));
+};
+
+const XML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const decodeXml = (text) =>
+  text.replace(/&(#x?[0-9a-f]+|\w+);/gi, (match, entity) => (entity[0] === '#' ? String.fromCodePoint(Number.parseInt(entity.slice(entity[1] === 'x' ? 2 : 1), entity[1] === 'x' ? 16 : 10)) : (XML_ENTITIES[entity] ?? match)));
+const textNodes = (xml) => [...xml.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((match) => decodeXml(match[1])).join('');
+
+/** Cell values of one worksheet's XML, as rows */
+const sheetRows = (sheet, shared) => {
+  const rows = [];
+  for (const [, attributes, body = ''] of sheet.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    const [, letters, row] = attributes.match(/r="([A-Z]+)(\d+)"/) ?? [];
+    if (!letters) continue;
+
+    const column = [...letters].reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0) - 1;
+    const type = attributes.match(/t="(\w+)"/)?.[1];
+    const raw = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+    const value = type === 's' ? shared[Number(raw)] : type === 'inlineStr' ? textNodes(body) : raw == null ? '' : decodeXml(raw);
+    (rows[Number(row) - 1] ??= [])[column] = /^-?\d+\.\d{7,}$/.test(value ?? '') ? String(round(Number(value), 6)) : (value ?? '');
+  }
+  return rows.filter(Boolean).map((row) => Array.from(row, (value) => value ?? ''));
+};
+
+/** Every worksheet of an .xlsx as `{ name, rows }`, in workbook order, read from the zip directly */
+export const readXlsx = (buffer) => {
+  const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end === -1) throw new Error('Not a zip file');
+
+  const entries = new Map();
+  let offset = buffer.readUInt32LE(end + 16);
+  for (let index = buffer.readUInt16LE(end + 10); index > 0; index--) {
+    const [method, size, nameLength, extraLength, commentLength, local] = [10, 20, 28, 30, 32, 42].map((at, position) => (position === 1 || position === 5 ? buffer.readUInt32LE(offset + at) : buffer.readUInt16LE(offset + at)));
+    const name = buffer.toString('utf8', offset + 46, offset + 46 + nameLength);
+    const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+    const data = buffer.subarray(start, start + size);
+    entries.set(name, () => (method === 8 ? inflateRawSync(data, { maxOutputLength: MAX_INFLATED }) : data).toString('utf8'));
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+
+  const shared = entries.has('xl/sharedStrings.xml') ? [...entries.get('xl/sharedStrings.xml')().matchAll(/<si>([\s\S]*?)<\/si>/g)].map((match) => textNodes(match[1])) : [];
+  const relations = entries.get('xl/_rels/workbook.xml.rels')?.() ?? '';
+  const pathOf = (relation) => {
+    const target = relation && relations.match(new RegExp(`Id="${relation}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${relation}"`));
+    return target ? `xl/${(target[1] ?? target[2]).replace(/^\/?xl\//, '')}` : null;
+  };
+  const listed = [...(entries.get('xl/workbook.xml')?.() ?? '').matchAll(/<sheet\b([^>]*?)\/?>/g)]
+    .map(([, attributes]) => ({ name: decodeXml(attributes.match(/name="([^"]*)"/)?.[1] ?? ''), path: pathOf(attributes.match(/r:id="([^"]+)"/)?.[1]) }))
+    .filter((sheet) => sheet.path && entries.has(sheet.path));
+  const sheets = listed.length ? listed : [{ name: 'Sheet1', path: 'xl/worksheets/sheet1.xml' }];
+  return sheets.map(({ name, path }) => ({ name, rows: sheetRows(entries.get(path)?.() ?? '', shared) }));
+};
