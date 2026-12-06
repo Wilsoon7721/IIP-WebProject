@@ -28,4 +28,6 @@ eslint.config.mjs                @Wilsoon7721
 
 # Exception Reports
 /src/app/admin/exception-reports/ @Wilsoon7721
-/src/app/api/reports/           @Wilsoon7721
+/src/app/api/reports/             @Wilsoon7721
+/src/lib/sns.js                   @Wilsoon7721
+
