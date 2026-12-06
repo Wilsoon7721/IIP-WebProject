@@ -5,7 +5,9 @@ const round = (value, places) => (value == null ? null : Math.round(Number(value
 const sizeKey = (line) => [number(line.gsm), number(line.width_mm), number(line.length_mm)].join('|');
 const hasSize = (line) => number(line.gsm) != null || number(line.width_mm) != null || number(line.length_mm) != null;
 const canonicalUnit = (unit) => {
-  const raw = String(unit ?? '').trim().toUpperCase();
+  const raw = String(unit ?? '')
+    .trim()
+    .toUpperCase();
   if (!raw || /^(?:M\/?TONS?|MTS?|TNE|TONNES?|TONS?)$/.test(raw)) return 'MT';
   if (/^KGS?$/.test(raw)) return 'KG';
 
@@ -47,7 +49,11 @@ export const itemKey = (line) =>
       number(line.gsm) ?? '',
       number(line.width_mm) ?? '',
       number(line.length_mm) ?? '',
-      line.stock_code || line.grade || line.gsm != null || line.width_mm != null ? '' : String(line.description ?? '').trim().toUpperCase()
+      line.stock_code || line.grade || line.gsm != null || line.width_mm != null
+        ? ''
+        : String(line.description ?? '')
+          .trim()
+          .toUpperCase()
     ].join('|')
     : null;
 
@@ -92,15 +98,17 @@ export const pair = (lines, candidates, matchers) => {
   return { pairs: lines.map((line) => [line, matched.get(line.id) ?? null]), unmatched: candidates.filter((candidate) => !used.has(candidate.id)) };
 };
 
+const sameSpec = (a, b) => a == null || b == null || a === b;
+const compatibleSpecs = (line, candidate) =>
+  (!line.grade || !candidate.grade || line.grade === candidate.grade) && sameSpec(number(line.gsm), number(candidate.gsm)) && sameSpec(number(line.width_mm), number(candidate.width_mm))
+  && sameSpec(number(line.length_mm), number(candidate.length_mm));
+
 export const PO_SC_MATCHERS = [
-  (line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code,
+  (line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code && compatibleSpecs(line, candidate),
   (line, candidate) => sizeKey(line) === sizeKey(candidate) && Boolean(line.grade && candidate.grade) && line.grade === candidate.grade,
   (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate) && (!line.grade || !candidate.grade)
 ];
-export const REORDER_PO_MATCHERS = [
-  (line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code,
-  (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate)
-];
+export const REORDER_PO_MATCHERS = [(line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code, (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate)];
 
 /** PO against SC is blocking unless the SC's own clause covers the quantity; re-order against PO is information */
 export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }, { previousClause = null } = {}) => {
@@ -137,8 +145,7 @@ export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }, { previousClaus
       const qtyDiff = compareQuantity(poLine, scLine);
       if (!qtyDiff.equal) {
         const detail = { type: 'QTY_MISMATCH', field: 'quantity', ...ids, expected: quantity(poLine), actual: quantity(scLine) };
-        if (!qtyDiff.compatible)
-          add({ ...detail, message: `The Sales Contract quantity (${quantity(scLine)}) uses a different unit from the PO (${quantity(poLine)}).` });
+        if (!qtyDiff.compatible) add({ ...detail, message: `The Sales Contract quantity (${quantity(scLine)}) uses a different unit from the PO (${quantity(poLine)}).` });
         else {
           const { change } = qtyDiff;
           const shown = `${Math.abs(change).toFixed(1).replace(/\.0$/, '')}% ${change > 0 ? 'above' : 'below'} the PO`;
@@ -153,8 +160,7 @@ export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }, { previousClaus
         add({ type: 'PRICE_MISMATCH', field: 'unit_price', ...ids, expected, actual, message: `The Sales Contract price (${actual}) does not match the PO (${expected}).` });
       }
     }
-    for (const scLine of unmatched)
-      add({ type: 'EXTRA_ITEM', field: 'line', sc_line_id: scLine.id, item_key: itemKey(scLine), expected: null, actual: describe(scLine), message: `${describe(scLine)} is on the Sales Contract but not on the PO.` });
+    for (const scLine of unmatched) add({ type: 'EXTRA_ITEM', field: 'line', sc_line_id: scLine.id, item_key: itemKey(scLine), expected: null, actual: describe(scLine), message: `${describe(scLine)} is on the Sales Contract but not on the PO.` });
   }
 
   if (reorder && po) {
@@ -198,16 +204,9 @@ export const carryOver = (exceptions, previous) => {
   const keyOf = (entry) => entry.item_key ?? (entry.item ? itemKey(entry.item) : null);
   const used = new Set();
   return exceptions.map((exception) => {
-    const index = previous.findIndex(
-      (old, at) =>
-        !used.has(at)
-        && old.status === 'ACCEPTED'
-        && (old.severity !== 'INFO' || exception.severity !== 'BLOCKING')
-        && old.type === exception.type
-        && old.field === exception.field
-        && old.expected === exception.expected
-        && old.actual === exception.actual
-        && keyOf(old) === keyOf(exception)
+    const index = previous.findIndex((old, at) =>
+      !used.has(at) && old.status === 'ACCEPTED' && (old.severity !== 'INFO' || exception.severity !== 'BLOCKING') && old.type === exception.type && old.field === exception.field && old.expected === exception.expected
+      && old.actual === exception.actual && keyOf(old) === keyOf(exception)
     );
     if (index === -1) return exception;
 
