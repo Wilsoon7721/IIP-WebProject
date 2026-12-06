@@ -11,6 +11,11 @@
     "prepare": "husky"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1166.0",
+    "@aws-sdk/client-textract": "^3.1166.0",
+    "@aws-sdk/credential-providers": "^3.1166.0",
+    "@aws-sdk/s3-request-presigner": "^3.1166.0",
+    "pdfjs-dist": "^6.5.438",
     "@neondatabase/serverless": "^1.2.2",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.82.0",

@@ -1,3 +1,4 @@
+import BackgroundTasks from '@/components/BackgroundTasks';
 import Clickstream from '@/components/Clickstream';
 import Sidebar from '@/components/Sidebar';
 import { getCurrentUser } from '@/lib/auth';
@@ -9,6 +10,11 @@ import './globals.css';
 const SessionSidebar = async () => {
   const [user, access] = await Promise.all([getCurrentUser(), getUser()]);
   return <Sidebar user={user} permissions={access?.permissions ?? []} />;
+};
+
+const SessionTasks = async () => {
+  const access = await getUser();
+  return <BackgroundTasks userId={access?.id ?? null} />;
 };
 
 const poppins = Poppins({
@@ -37,6 +43,9 @@ const RootLayout = ({ children }) => {
           </Suspense>
         </div>
         <main className='flex flex-1 flex-col lg:pl-64 has-[[data-standalone]]:lg:pl-0'>
+          <Suspense>
+            <SessionTasks />
+          </Suspense>
           <div className='flex w-full flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 lg:py-10 2xl:px-12 has-[[data-standalone]]:p-0'>{children}</div>
         </main>
         {isStaging && (

@@ -1,14 +1,20 @@
 'use client';
 
+import { clearAllTasks } from '@/components/BackgroundTasks';
 import { flush } from '@/components/Clickstream';
 import { grants } from '@/lib/permission-nodes';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, KeyRound, LogIn, LogOut, Menu, MousePointerClick, ScrollText, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
+import { ChevronDown, ClipboardCheck, FileWarning, KeyRound, LogIn, LogOut, Menu, MousePointerClick, ScrollText, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 
 const NAVIGATION = [
+  {
+    label: 'Purchasing',
+    icon: ClipboardCheck,
+    items: [{ href: '/admin/exception-reports', label: 'Exception Reports', icon: FileWarning, permission: 'reports.read' }]
+  },
   {
     label: 'Administration',
     icon: ShieldUser,
@@ -183,6 +189,7 @@ const UserCard = ({ user, pending, onNavigate }) => {
             const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
             if (!response?.ok) return setSigningOut(false);
 
+            clearAllTasks();
             window.location.href = '/login';
           }}
           data-track='sidebar.sign-out'
