@@ -21,7 +21,7 @@ const sessionPolicy = (prefix) =>
     ]
   });
 
-export const withAwsSession = async (sql, user, { type, prefix, resource = null, flowId = null }, work) => {
+export const withAwsSession = async (sql, user, { type, prefix, resource = null, flowId = null, closeOnFailure = !flowId }, work) => {
   const id = flowId ?? randomUUID();
   if (!flowId) await startFlow(sql, type, { id, userId: user?.id ?? null, parentFlowId: user?.parent_flow_id ?? null }).query;
 
@@ -29,10 +29,10 @@ export const withAwsSession = async (sql, user, { type, prefix, resource = null,
   try {
     return await work({ flowId: id, s3: new S3Client({ region, credentials }), textract: new TextractClient({ region, credentials }) });
   } catch (error) {
-    await sql.transaction([
-      logAudit(sql, { flowId: id, action: 'AWS_REQUEST_FAILED', outcome: 'failure', userId: user?.id ?? null, resource, diff: { error: { to: error.name ?? 'Error' } } }),
-      endFlow(sql, id, 'failed')
-    ]);
+    const queries = [logAudit(sql, { flowId: id, action: 'AWS_REQUEST_FAILED', outcome: 'failure', userId: user?.id ?? null, resource, diff: { error: { to: error.name ?? 'Error' } } })];
+    if (closeOnFailure) queries.push(endFlow(sql, id, 'failed'));
+
+    await sql.transaction(queries);
     throw error;
   }
 };

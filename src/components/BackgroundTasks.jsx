@@ -10,7 +10,7 @@ const POLL_MS = 4000;
 const scopes = new Map();
 const listeners = new Set();
 let version = 0;
-let restored = false;
+let owner;
 
 const emit = () => {
   version++;
@@ -21,12 +21,31 @@ const subscribe = (listener) => {
   return () => listeners.delete(listener);
 };
 const scopeOf = (scope) => scopes.get(scope) ?? scopes.set(scope, { values: {}, task: null }).get(scope);
-const save = () => {
+const dropSaved = () => {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries([...scopes].filter(([, entry]) => entry.task).map(([scope, entry]) => [scope, entry.task]))));
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Private windows can refuse storage
+  }
+};
+const save = () => {
+  if (!owner) return dropSaved();
+
+  try {
+    const tasks = Object.fromEntries([...scopes].filter(([, entry]) => entry.task).map(([scope, entry]) => [scope, entry.task]));
+    if (Object.keys(tasks).length) localStorage.setItem(STORAGE_KEY, JSON.stringify({ userId: owner, tasks }));
+    else localStorage.removeItem(STORAGE_KEY);
   } catch {
     // Private windows can refuse storage; the bar then lasts for this tab only
   }
+};
+
+/** Clears all kept state and persisted background tasks on sign-out or account change */
+export const clearAllTasks = () => {
+  owner = null;
+  scopes.clear();
+  dropSaved();
+  emit();
 };
 
 /** Like useState, but kept for the whole tab so work carries on when the page is left */
@@ -57,27 +76,42 @@ export const clearScope = (scope) => {
   emit();
 };
 
-/** Shows or updates the bar for a scope. status is running, done or failed; page hides it there */
+/** Shows or updates the bar for a scope. Partial patches never recreate a cleared task */
 export const setTask = (scope, patch) => {
   const entry = scopeOf(scope);
+  if (patch && !entry.task && !patch.status) return;
+
   entry.task = patch && { ...entry.task, ...patch };
   save();
   emit();
 };
 
-/** Brings back tasks from before a reload. Ones with a poll URL carry on from the server */
-export const restoreTasks = () => {
-  if (restored || typeof window === 'undefined') return;
+/** Brings back the signed-in account's tasks from before a reload, clearing any other account's entry */
+export const restoreTasks = (userId) => {
+  if (typeof window === 'undefined' || userId === undefined || owner === userId) return;
 
-  restored = true;
-  let saved = {};
-  try {
-    saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') ?? {};
-  } catch {
-    saved = {};
+  owner = userId;
+  scopes.clear();
+  if (!userId) {
+    dropSaved();
+    emit();
+    return;
   }
-  for (const [scope, task] of Object.entries(saved)) {
-    if (scopes.get(scope)?.task) continue;
+
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+  } catch {
+    saved = null;
+  }
+  if (!saved || saved.userId !== userId || typeof saved.tasks !== 'object' || !saved.tasks) {
+    dropSaved();
+    emit();
+    return;
+  }
+
+  for (const [scope, task] of Object.entries(saved.tasks)) {
+    if (!task?.status || scopes.get(scope)?.task) continue;
 
     const stopped = task.status === 'running' && !task.poll;
     scopeOf(scope).task = stopped ? { ...task, status: 'failed', detail: 'Stopped by a reload before every file was uploaded.' } : task;
@@ -96,20 +130,22 @@ const TONES = {
   failed: { icon: CircleAlert, box: 'border-red-200 bg-red-50 text-red-900', iconClass: 'text-red-600' }
 };
 
-const BackgroundTasks = () => {
+const BackgroundTasks = ({ userId = null }) => {
   const pathname = usePathname();
   useSyncExternalStore(subscribe, () => version, () => 0);
   const tasks = [...scopes].filter(([, entry]) => entry.task).map(([scope, entry]) => ({ scope, ...entry.task }));
   const running = tasks.some((task) => task.status === 'running' && !task.poll);
 
   useEffect(() => {
-    for (const task of tasks.filter((item) => item.status !== 'running')) {
+    restoreTasks(userId);
+  }, [userId]);
+
+  useEffect(() => {
+    for (const task of tasks.filter((item) => item.status !== 'running' && !item.hidden)) {
       if (task.href === pathname && task.forget) forget(task);
-      else if (task.href === pathname || task.page === pathname) setTask(task.scope, null);
+      else if (task.href === pathname || task.page === pathname) setTask(task.scope, task.resume ? { hidden: true } : null);
     }
   }, [tasks, pathname]);
-
-  useEffect(restoreTasks, []);
 
   const polled = tasks.filter((task) => task.status === 'running' && task.poll).map((task) => task.poll).join(' ');
   useEffect(() => {
@@ -134,8 +170,8 @@ const BackgroundTasks = () => {
     return () => window.removeEventListener('beforeunload', warn);
   }, [running]);
 
-  const shown = tasks.filter((task) => task.status === 'running' || ![task.href, task.page].includes(pathname));
-  if (!shown.length) return null;
+  const shown = tasks.filter((task) => !task.hidden && TONES[task.status] && (task.status === 'running' || ![task.href, task.page].includes(pathname)));
+  if (!userId || !shown.length) return null;
 
   return (
     <div className='sticky top-14 z-20 space-y-2 px-4 pt-3 sm:px-6 lg:top-0 lg:px-8 2xl:px-12' role='status' aria-live='polite'>

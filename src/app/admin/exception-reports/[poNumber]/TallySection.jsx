@@ -4,14 +4,14 @@ import { CircleCheck } from 'lucide-react';
 import { useState } from 'react';
 
 /** The line tally with a switch that hides the lines that already tally */
-const TallySection = ({ flagged, tallied, flaggedCount, empty }) => {
+const TallySection = ({ flagged, tallied, unchecked = null, flaggedCount, empty, checked = true, comparedScope = 'across the documents' }) => {
   const [exceptionsOnly, setExceptionsOnly] = useState(false);
 
   return (
     <section className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
       <div className='flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3'>
         <h2 className='text-sm font-semibold text-neutral-900'>Line tally</h2>
-        {!empty && (
+        {!empty && checked && (
           <button
             type='button'
             role='switch'
@@ -27,13 +27,16 @@ const TallySection = ({ flagged, tallied, flaggedCount, empty }) => {
         )}
       </div>
       {empty && <p className='px-4 py-8 text-center text-sm text-neutral-500'>No lines yet.</p>}
+      {unchecked}
       {flagged}
-      {exceptionsOnly && !flagged && !empty && (
-        <p className='flex items-center justify-center gap-2 px-4 py-8 text-sm text-neutral-500'>
-          <CircleCheck className='size-4 text-brand-600' />
-          No exceptions. Every line tallies across the documents.
-        </p>
-      )}
+      <div role='status' aria-live='polite'>
+        {checked && exceptionsOnly && !flagged && !empty && (
+          <p className='flex items-center justify-center gap-2 px-4 py-8 text-sm text-neutral-500'>
+            <CircleCheck className='size-4 text-brand-600' />
+            {`No exceptions. Every line tallies ${comparedScope}.`}
+          </p>
+        )}
+      </div>
       {!exceptionsOnly && tallied}
     </section>
   );

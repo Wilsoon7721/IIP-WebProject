@@ -12,6 +12,11 @@ const SessionSidebar = async () => {
   return <Sidebar user={user} permissions={access?.permissions ?? []} />;
 };
 
+const SessionTasks = async () => {
+  const access = await getUser();
+  return <BackgroundTasks userId={access?.id ?? null} />;
+};
+
 const poppins = Poppins({
   variable: '--font-poppins',
   subsets: ['latin'],
@@ -39,7 +44,7 @@ const RootLayout = ({ children }) => {
         </div>
         <main className='flex flex-1 flex-col lg:pl-64 has-[[data-standalone]]:lg:pl-0'>
           <Suspense>
-            <BackgroundTasks />
+            <SessionTasks />
           </Suspense>
           <div className='flex w-full flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 lg:py-10 2xl:px-12 has-[[data-standalone]]:p-0'>{children}</div>
         </main>

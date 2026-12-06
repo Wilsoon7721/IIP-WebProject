@@ -1,4 +1,4 @@
-import { describeVariation, parseVariation } from '@/app/admin/exception-reports/modules/engine';
+import { describeVariation, pair, parseVariation, PO_SC_MATCHERS, REORDER_PO_MATCHERS } from '@/app/admin/exception-reports/modules/engine';
 import { Badge } from '@/components/DataTable';
 import { actionLabel, ActorName, formatDuration, OutcomeBadge, timeFormat } from '@/components/Observatory';
 import { getUser, hasPermission, requirePermission } from '@/lib/permissions';
@@ -37,28 +37,24 @@ const number = (value) => (value == null ? null : Number(value));
 const quantity = (line) => (line?.quantity == null ? null : `${number(line.quantity).toLocaleString('en-SG')} ${line.unit ?? ''}`.trim());
 const price = (line) => (line?.unit_price == null ? null : `${line.currency ?? ''} ${number(line.unit_price).toLocaleString('en-SG', { minimumFractionDigits: 2 })}`.trim());
 const size = (line) => (line.width_mm && line.length_mm ? `${number(line.width_mm)} x ${number(line.length_mm)} mm` : null);
-const sizeKey = (line) => [number(line.gsm), number(line.width_mm), number(line.length_mm)].join('|');
+const joinNames = (names) => (names.length <= 1 ? (names[0] ?? 'documents') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
-/** Lays the three documents' lines side by side */
-const pairLines = (lines) => {
-  const of = (kind) => lines.filter((line) => line.kind === kind);
-  const reorder = of('REORDER');
-  const sc = of('SC');
-  const used = new Set();
-  const take = (candidates, match) => {
-    const found = candidates.find((line) => !used.has(line.id) && match(line));
-    if (found) used.add(found.id);
+/** Lays the three documents' lines side by side using the check's pairings when available */
+const pairLines = (lines, checked) => {
+  const poLines = lines.filter((line) => line.kind === 'PO');
+  const reorder = lines.filter((line) => line.kind === 'REORDER');
+  const sc = lines.filter((line) => line.kind === 'SC');
 
-    return found ?? null;
-  };
-  const rows = of('PO').map((po) => ({
-    key: po.id,
-    po,
-    reorder: take(reorder, (line) => line.matched_line_id === po.id || (po.stock_code && line.stock_code === po.stock_code)),
-    sc: take(sc, (line) => line.matched_line_id === po.id || sizeKey(line) === sizeKey(po))
-  }));
-  const leftover = [...reorder, ...sc].filter((line) => !used.has(line.id)).map((line) => ({ key: line.id, po: null, reorder: line.kind === 'REORDER' ? line : null, sc: line.kind === 'SC' ? line : null }));
-  return [...rows, ...leftover];
+  const scPairs = pair(poLines, sc, [(po, candidate) => candidate.matched_line_id === po.id, ...(checked ? [] : PO_SC_MATCHERS)]);
+  const reorderSaved = reorder.some((line) => line.matched_line_id);
+  const reorderPairs = pair(reorder, poLines, [(line, po) => line.matched_line_id === po.id, ...(checked && reorderSaved ? [] : REORDER_PO_MATCHERS)]);
+  const scByPo = new Map(scPairs.pairs.map(([po, match]) => [po.id, match]));
+  const reorderByPo = new Map(reorderPairs.pairs.filter(([, po]) => po).map(([line, po]) => [po.id, line]));
+
+  const rows = poLines.map((po) => ({ key: po.id, po, reorder: reorderByPo.get(po.id) ?? null, sc: scByPo.get(po.id) ?? null }));
+  const leftoverReorder = reorderPairs.pairs.filter(([, po]) => !po).map(([line]) => ({ key: line.id, po: null, reorder: line, sc: null }));
+  const leftoverSc = scPairs.unmatched.map((line) => ({ key: line.id, po: null, reorder: null, sc: line }));
+  return [...rows, ...leftoverReorder, ...leftoverSc];
 };
 
 const DocumentCard = ({ label, icon: Icon, document }) => {
@@ -183,7 +179,7 @@ const TallyCell = ({ value, flag }) => {
   return <td className={`px-3 py-2.5 text-right whitespace-nowrap tabular-nums ${flag ? tones[flag] : 'text-neutral-700'}`}>{value ?? <span className='text-neutral-300'>—</span>}</td>;
 };
 
-const LineTable = ({ rows, flagsFor }) => (
+const LineTable = ({ rows, flagsFor, hasPo = true }) => (
   <div className='overflow-x-auto'>
     <table className='w-full text-sm'>
       <thead className='border-b border-neutral-200 bg-neutral-50 text-xs font-medium tracking-wider text-neutral-500 uppercase'>
@@ -215,7 +211,7 @@ const LineTable = ({ rows, flagsFor }) => (
               <td className='px-4 py-2.5'>
                 <span className='block font-medium text-neutral-900'>{line.stock_code ?? line.grade ?? line.description}</span>
                 <span className='block text-xs text-neutral-500'>{[line.grade, line.gsm && `${number(line.gsm)} GSM`, size(line)].filter(Boolean).join(' · ')}</span>
-                {!row.po && <span className='mt-1 block text-xs font-medium text-red-700'>Not on the PO</span>}
+                {!row.po && hasPo && <span className='mt-1 block text-xs font-medium text-red-700'>Not on the PO</span>}
               </td>
               <TallyCell value={quantity(row.reorder)} flag={flags.quantity?.REORDER} />
               <TallyCell value={quantity(row.po)} flag={flags.quantity?.PO} />
@@ -242,7 +238,7 @@ const OrderTally = async ({ params }) => {
 
   const sql = neon(process.env.DATABASE_URL);
   const [order] = await sql`
-    SELECT o.*, creator.name AS creator_name, c.id AS check_id, c.ran_at, c.run_by, runner.name AS runner_name FROM reports.orders o
+    SELECT o.*, creator.name AS creator_name, c.id AS check_id, c.ran_at, c.run_by, c.reorder_document_id, c.po_document_id, c.sc_document_id, runner.name AS runner_name FROM reports.orders o
     LEFT JOIN auth.users creator ON creator.id = o.created_by
     LEFT JOIN LATERAL (SELECT * FROM reports.checks WHERE order_id = o.id ORDER BY ran_at DESC LIMIT 1) c ON true
     LEFT JOIN auth.users runner ON runner.id = c.run_by
@@ -265,13 +261,17 @@ const OrderTally = async ({ params }) => {
     `
   ]);
 
+  const checked = Boolean(order.check_id);
   const byKind = Object.fromEntries(documents.map((document) => [document.kind, document]));
-  const rows = pairLines(lines);
+  const hasPo = Boolean(byKind.PO);
+  const rows = pairLines(lines, checked);
   const lineExceptions = exceptions.filter((exception) => exception.type !== 'VARIATION_CLAUSE');
   const open = exceptions.filter((exception) => exception.status === 'OPEN');
   const blocking = open.filter((exception) => exception.severity === 'BLOCKING').length;
 
   const flagsFor = (row) => {
+    if (!checked) return {};
+
     const ids = [row.po?.id, row.reorder?.id, row.sc?.id].filter(Boolean);
     return exceptions
       .filter((exception) => exception.status === 'OPEN' && [exception.po_line_id, exception.reorder_line_id, exception.sc_line_id].some((id) => ids.includes(id)))
@@ -288,8 +288,11 @@ const OrderTally = async ({ params }) => {
   const canApprove = !locked && hasPermission(user, 'reports.approve');
   const canReview = !locked && hasPermission(user, 'reports.review');
   const toEmail = open.filter((exception) => exception.severity === 'BLOCKING').map((exception) => ({ ...exception, label: EXCEPTION_LABELS[exception.type] ?? exception.type }));
-  const flagged = rows.filter((row) => Object.keys(flagsFor(row)).length || !row.po);
-  const tallied = rows.filter((row) => !flagged.includes(row));
+  const flagged = checked ? rows.filter((row) => Object.keys(flagsFor(row)).length || !row.po) : [];
+  const tallied = checked ? rows.filter((row) => !flagged.includes(row)) : [];
+  const comparedDocs = checked ? [...(order.reorder_document_id ? ['re-order report'] : []), 'PO', 'Sales Contract'] : [];
+  const comparedScope = comparedDocs.length === 3 ? `across the ${joinNames(comparedDocs)}` : `between the ${joinNames(comparedDocs)}`;
+  const uploadedDocs = DOCUMENTS.filter(({ kind }) => byKind[kind]).map(({ kind }) => (kind === 'PO' ? 'PO' : kind === 'SC' ? 'Sales Contract' : 're-order report'));
 
   return (
     <>
@@ -314,7 +317,7 @@ const OrderTally = async ({ params }) => {
                   ? 'Sent to the ERP'
                   : accepted
                   ? `No blocking exceptions left: ${accepted} accepted with a reason`
-                  : 'All three documents tally'}
+                  : `The ${joinNames(comparedDocs)} tally`}
               </p>
               <p className='mt-0.5 text-neutral-600'>
                 {open.length - blocking > 0 && `${open.length - blocking} for information. `}
@@ -362,18 +365,30 @@ const OrderTally = async ({ params }) => {
 
       <TallySection
         empty={rows.length === 0}
+        checked={checked}
+        comparedScope={comparedScope}
         flaggedCount={flagged.length}
-        flagged={flagged.length > 0 ? <LineTable rows={flagged} flagsFor={flagsFor} /> : null}
+        flagged={flagged.length > 0 ? <LineTable rows={flagged} flagsFor={flagsFor} hasPo={hasPo} /> : null}
+        unchecked={!checked && rows.length > 0
+          ? (
+            <div>
+              <p className='border-b border-neutral-100 px-4 py-2.5 text-xs text-neutral-500'>
+                {`${rows.length} ${rows.length === 1 ? 'line' : 'lines'} read from the ${joinNames(uploadedDocs)} — not checked yet`}
+              </p>
+              <LineTable rows={rows} flagsFor={flagsFor} hasPo={hasPo} />
+            </div>
+          )
+          : null}
         tallied={tallied.length > 0
           ? (
             <details open={flagged.length === 0} className='group border-t border-neutral-200 first:border-t-0'>
               <summary className='flex cursor-pointer items-center gap-2 px-4 py-3 text-sm text-neutral-600 select-none hover:bg-neutral-50'>
                 <CircleCheck className='size-4 text-brand-600' />
-                {tallied.length} {tallied.length === 1 ? 'line tallies' : 'lines tally'} across all documents
+                {`${tallied.length} ${tallied.length === 1 ? 'line tallies' : 'lines tally'} ${comparedScope}`}
                 <span className='ml-auto text-xs text-brand-700 group-open:hidden'>Show</span>
                 <span className='ml-auto hidden text-xs text-brand-700 group-open:inline'>Hide</span>
               </summary>
-              <LineTable rows={tallied} flagsFor={flagsFor} />
+              <LineTable rows={tallied} flagsFor={flagsFor} hasPo={hasPo} />
             </details>
           )
           : null} />

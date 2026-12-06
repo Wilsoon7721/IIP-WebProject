@@ -1,5 +1,6 @@
 'use client';
 
+import { clearAllTasks } from '@/components/BackgroundTasks';
 import { flush } from '@/components/Clickstream';
 import { grants } from '@/lib/permission-nodes';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -188,6 +189,7 @@ const UserCard = ({ user, pending, onNavigate }) => {
             const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
             if (!response?.ok) return setSigningOut(false);
 
+            clearAllTasks();
             window.location.href = '/login';
           }}
           data-track='sidebar.sign-out'

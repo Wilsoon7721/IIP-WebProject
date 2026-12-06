@@ -1,5 +1,5 @@
 import { notifications, storage } from '@/app/admin/exception-reports/modules/aws';
-import { collectReading, failReading } from '@/app/admin/exception-reports/modules/collect';
+import { collectReading } from '@/app/admin/exception-reports/modules/collect';
 import { deny, getUser, hasPermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
 import { connection } from 'next/server';
@@ -13,7 +13,7 @@ export const GET = async (request) => {
   const user = await getUser();
   if (!hasPermission(user, 'reports.review')) return deny(user, { type: 'reports.read', permission: 'reports.review' });
 
-  const ids = (new URL(request.url).searchParams.get('ids') ?? '').split(',').filter((id) => UUID.test(id)).slice(0, 10);
+  const ids = [...new Set((new URL(request.url).searchParams.get('ids') ?? '').split(',').filter((id) => UUID.test(id)))].slice(0, 10);
   if (!ids.length) return Response.json({ error: 'No uploads given' }, { status: 400 });
 
   const sql = neon(process.env.DATABASE_URL);
@@ -23,22 +23,25 @@ export const GET = async (request) => {
   `;
   const settled = await Promise.all(
     uploads.map(async (upload) => {
-      if (upload.status !== 'READING' || !upload.textract_job_id || !storage.configured || (notifications.configured && !upload.overdue)) return upload;
+      if (upload.status === 'READING' && !storage.configured) return { ...upload, status: 'FAILED' };
+      if (upload.status !== 'READING' || !upload.textract_job_id || (notifications.configured && !upload.overdue)) return upload;
 
-      const result = await collectReading(sql, upload, user.id).catch(() => failReading(sql, upload.id).then(() => ({ status: 'FAILED' })));
-      return { ...upload, status: result.status, reading: result.reading ?? upload.reading };
+      const result = await collectReading(sql, upload, user.id).catch(() => null);
+      return result ? { ...upload, status: result.status, reading: result.reading ?? upload.reading } : upload;
     })
   );
 
+  const total = ids.length;
+  const missing = total - settled.length;
   const reading = settled.filter((upload) => ['PENDING', 'READING'].includes(upload.status)).length;
-  const failed = settled.filter((upload) => upload.status === 'FAILED').length;
+  const failed = settled.filter((upload) => upload.status === 'FAILED' || Boolean(upload.reading?.error)).length + missing;
   const toCheck = settled.reduce((count, upload) => count + (upload.reading?.fields ?? []).filter((field) => field.route !== 'accept').length, 0);
-  if (reading) return Response.json({ status: 'running', done: settled.length - reading, total: settled.length });
+  if (reading) return Response.json({ status: 'running', done: total - reading, total });
 
   return Response.json({
     status: failed ? 'failed' : 'done',
-    done: settled.length,
-    total: settled.length,
+    done: total,
+    total,
     detail: [failed && `${failed} couldn't be read`, toCheck && `${plural(toCheck, 'value')} to check by hand`].filter(Boolean).join(', ') || 'Ready to save and check'
   });
 };

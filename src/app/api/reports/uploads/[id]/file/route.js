@@ -16,7 +16,7 @@ export const GET = async (request, { params }) => {
   if (!UUID.test(id)) return Response.json({ error: 'Upload not found' }, { status: 404 });
 
   const user = await getUser();
-  if (!hasPermission(user, 'reports.read')) return deny(user, { type: 'reports.view', permission: 'reports.read', resource: { table: 'reports.uploads', id } });
+  if (!hasPermission(user, 'reports.read') && !hasPermission(user, 'reports.review')) return deny(user, { type: 'reports.view', permission: 'reports.read', resource: { table: 'reports.uploads', id } });
   if (!storage.configured) return Response.json({ error: 'Document storage is not set up here.', code: 'STORAGE_NOT_CONFIGURED' }, { status: 503 });
 
   const sql = neon(process.env.DATABASE_URL);

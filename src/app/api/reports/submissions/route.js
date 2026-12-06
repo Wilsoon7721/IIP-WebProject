@@ -10,13 +10,18 @@ const NUMBER = /^\d[\d,]*(\.\d+)?$/;
 const KIND_ORDER = ['REORDER', 'PO', 'SC'];
 const bad = (error, status = 400) => Response.json({ error }, { status });
 
-/** Applies checked values over what was read */
+const round = (value, places) => (value == null ? null : Math.round(Number(value) * 10 ** places) / 10 ** places);
+
+/** Applies checked values over what was read, rounded to the stored column precision */
 const linesWithCorrections = (reading, corrections) =>
   reading.lines.map((line) => {
     const value = { ...line.value };
     const typed = (key) => corrections?.[`line-${line.lineNo}-${key}`];
     if (NUMBER.test(typed('quantity') ?? '')) value.quantity = Number(typed('quantity').replaceAll(',', ''));
     if (NUMBER.test(typed('price') ?? '')) value.unit_price = Number(typed('price').replaceAll(',', ''));
+
+    value.quantity = round(value.quantity, 3);
+    value.unit_price = round(value.unit_price, 4);
 
     return { id: randomUUID(), line_no: line.lineNo, ...value, description: value.description || value.grade || `Line ${line.lineNo}` };
   });
@@ -41,6 +46,7 @@ export const POST = async (request) => {
   for (const upload of uploads) {
     if (upload.document_id) return bad(`${upload.file_name} has already been saved`, 409);
     if (!upload.reading || upload.reading.error) return bad(`${upload.file_name} couldn't be read, so it can't be saved`);
+    if (upload.reading.poNumber && upload.reading.poNumber !== poNumber) return bad(`${upload.file_name} is for PO ${upload.reading.poNumber}, not PO ${poNumber}`);
 
     const unchecked = upload.reading.fields.filter((field) => field.route !== 'accept' && !NUMBER.test(corrections[upload.id][field.id] ?? ''));
     if (unchecked.length) return bad(`Check ${unchecked.length} flagged ${unchecked.length === 1 ? 'value' : 'values'} in ${upload.file_name} first`);
@@ -58,8 +64,13 @@ export const POST = async (request) => {
       `,
       sql`SELECT kind::text AS kind, max(revision)::int AS revision FROM reports.documents WHERE order_id = ${order.id} GROUP BY kind`,
       sql`
-        SELECT type::text AS type, field, expected, actual, status::text AS status, resolution_note, resolved_by, resolved_at FROM reports.exceptions
-        WHERE check_id = (SELECT id FROM reports.checks WHERE order_id = ${order.id} ORDER BY ran_at DESC LIMIT 1)
+        SELECT e.type::text AS type, e.severity::text AS severity, e.field, e.expected, e.actual, e.status::text AS status, e.resolution_note, e.resolved_by, e.resolved_at,
+          COALESCE(to_jsonb(pl), to_jsonb(sl), to_jsonb(rl)) AS item
+        FROM reports.exceptions e
+        LEFT JOIN reports.document_lines pl ON pl.id = e.po_line_id
+        LEFT JOIN reports.document_lines sl ON sl.id = e.sc_line_id
+        LEFT JOIN reports.document_lines rl ON rl.id = e.reorder_line_id
+        WHERE e.check_id = (SELECT id FROM reports.checks WHERE order_id = ${order.id} ORDER BY ran_at DESC LIMIT 1)
       `
     ])
     : [[], [], []];
@@ -85,9 +96,7 @@ export const POST = async (request) => {
     });
 
   const seller = documents.SC?.seller_name;
-  const [lastSc] = seller
-    ? await sql`SELECT variation_text FROM reports.documents WHERE kind = 'SC' AND lower(seller_name) = lower(${seller}) AND order_id <> ${orderId} ORDER BY uploaded_at DESC LIMIT 1`
-    : [];
+  const [lastSc] = seller ? await sql`SELECT variation_text FROM reports.documents WHERE kind = 'SC' AND lower(seller_name) = lower(${seller}) ORDER BY uploaded_at DESC LIMIT 1` : [];
   const result = checkOrder(documents, { previousClause: lastSc?.variation_text ?? null });
   const checked = Boolean(documents.PO && documents.SC);
   const exceptions = carryOver(result.exceptions, previous).map((exception) => ({ id: randomUUID(), order_id: orderId, ...exception }));
@@ -118,6 +127,9 @@ export const POST = async (request) => {
       `,
       sql`UPDATE reports.uploads SET document_id = ${document.id} WHERE id = ${upload.id}`
     ]),
+    ...['REORDER', 'SC']
+      .filter((kind) => documents[kind] && documents.PO && !saved.some(({ upload }) => upload.kind === kind))
+      .flatMap((kind) => documents[kind].lines.map((line) => sql`UPDATE reports.document_lines SET matched_line_id = ${matchedPoLine.get(line.id) ?? null} WHERE id = ${line.id}`)),
     ...(checked
       ? [
         sql`

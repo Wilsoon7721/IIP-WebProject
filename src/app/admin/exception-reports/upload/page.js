@@ -16,7 +16,7 @@ const UploadStep = async ({ searchParams }) => {
   requirePermission(user, 'reports.review');
 
   const { po } = await searchParams;
-  return <UploadForm revisionOf={typeof po === 'string' && PO_NUMBER.test(po) ? po : null} storageReady={storage.configured} />;
+  return <UploadForm revisionOf={typeof po === 'string' && PO_NUMBER.test(po) ? po : null} storageReady={storage.configured} userId={user.id} />;
 };
 
 const UploadPage = ({ searchParams }) => {

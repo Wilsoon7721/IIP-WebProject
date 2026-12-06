@@ -2,19 +2,22 @@ import { inflateRawSync } from 'node:zlib';
 
 const CONFIRM_BELOW = 90;
 const MAX_INFLATED = 20 * 1024 * 1024;
+const MAX_CELLS = 250_000;
 const CURRENCY = /\b(USD|SGD|MYR|EUR|JPY|CNY|RMB)\b/;
 const UNIT = /\b(M\/?TONS?|MTS?|TNE|TONNES?|TONS?|KGS?)\b/i;
 const GSM = /(\d{2,3}(?:\.\d+)?)\s*(?:G\/?SM|GSM|G\/M2|GM2|GMS?|GRAMS?)\b/gi;
 const SIZE_MM = /(\d{2,4}(?:\.\d+)?)\s*(?:MM)?\s*[X×*]\s*(\d{2,4}(?:\.\d+)?)\s*MM\b/gi;
 const SIZE_IN = /(\d{1,2}(?:\.\d+)?)\s*[X×*]\s*(\d{1,2}(?:\.\d+)?)\s*(?:"|''|”|IN(?:CH(?:ES)?)?\b)/gi;
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-const COMPANY = /\b(SDN\.?\s*BHD|PTE\.?\s*LTD|CO\.?,?\s*LTD|LIMITED|LTD|INC|CORP(?:ORATION)?|TRADING|GMBH)\b/i;
+const COMPANY = /\b(SDN\.?\s*BHD|PTE\.?\s*LTD|LIMITED|CO\.?,?\s*LTD|LTD|INC|CORP(?:ORATION)?|TRADING|GMBH)\b/i;
+const SUMMARY = /^\s*(?:(?:SUB|GRAND|CONTRACT|ORDER|INVOICE|OVERALL|PAGE|NET)\s*-?\s*)?TOTALS?(?:\s+(?:AMOUNT|VALUE|SUM|QTY|QUANTITY|PRICE|COST|[A-Z]{3})|\s*\([^)]*\))*\s*[:.-]?\s*$/i;
 
-/** Column roles by header text; order matters so "USD/MT" is a price */
+/** Column roles by header text; order matters so "USD/MT" is a price and "Total Quantity" is a quantity */
 const ROLES = [
-  ['amount', /AMOUNT|TOTAL|VALUE|\bSUM\b/],
-  ['price', /PRICE|RATE|\bU\/?P\b|[A-Z]{3}\s*\/\s*(?:MT|TON|M\/TON)|PER\s+(?:MT|TON)/],
-  ['quantity', /QTY|QUANTITY|M\/?TONS?\b|\bMTS?\b|\bTNE\b|TONNES?|\bTONS?\b/],
+  ['amount', /AMOUNT|VALUE|\bSUM\b|TOTAL\s+PRICE/],
+  ['price', /PRICE|RATE|\bU\/?P\b|[A-Z]{3}\s*\/\s*(?:MT|TON|M\/TON|KGS?)|PER\s+(?:MT|TON|KGS?)/],
+  ['quantity', /QTY|QUANTITY|M\/?TONS?\b|\bMTS?\b|\bTNE\b|TONNES?|\bTONS?\b|\bKGS?\b/],
+  ['amount', /\bTOTAL\b/],
   ['code', /STOCK|CODE|ITEM\s*NO|SKU/],
   ['description', /DESC|PARTICULAR|PRODUCT|ITEM|SPECIFICATION|GRADE|COMMODITY/]
 ];
@@ -25,14 +28,25 @@ const money = (value) => value.toLocaleString('en-SG', { minimumFractionDigits: 
 
 /** A plain number, ignoring currency and units; null when unreadable */
 export const toNumber = (text) => {
-  const cleaned = String(text ?? '').toUpperCase().replace(new RegExp(`${CURRENCY.source}|${UNIT.source}`, 'gi'), '').replace(/[\s$]/g, '');
+  const cleaned = String(text ?? '')
+    .toUpperCase()
+    .replace(new RegExp(`${CURRENCY.source}|${UNIT.source}`, 'gi'), '')
+    .replace(/[\s$]/g, '');
   return /^\d{1,3}(,\d{3})+(\.\d+)?$|^\d+(\.\d+)?$/.test(cleaned) ? Number(cleaned.replaceAll(',', '')) : null;
 };
 const unitOf = (...texts) => {
   const found = texts.map((text) => String(text ?? '').match(UNIT)?.[1]).find(Boolean);
   return found ? (/^KG/i.test(found) ? 'KG' : 'MT') : null;
 };
-const currencyOf = (...texts) => texts.map((text) => String(text ?? '').toUpperCase().match(CURRENCY)?.[1]).find(Boolean) ?? null;
+const currencyOf = (...texts) =>
+  texts
+    .map(
+      (text) =>
+        String(text ?? '')
+          .toUpperCase()
+          .match(CURRENCY)?.[1]
+    )
+    .find(Boolean) ?? null;
 
 /** Grade, GSM and size from a description, with grade aliases applied */
 const describe = (text, aliases) => {
@@ -79,11 +93,19 @@ const readDetails = (lines, kind) => {
   const contract = find(/(?:CONTRACT|\bS\/?C)\s*(?:NO\.?|NUMBER|#|REF\.?)\s*[:.-]?\s*([A-Z0-9][A-Z0-9/-]{2,})/i)?.[1] ?? null;
   const labelled = find(/^(?:SELLER|SUPPLIER|VENDOR|SOLD BY)\s*[:.-]\s*(.+)$/i)?.[1];
   const party = (labelled ?? lines.find((line) => COMPANY.test(line) && !/OVOL/i.test(line)) ?? null)?.trim().slice(0, 255) ?? null;
-  const counts = lines.flatMap((line) => [...line.toUpperCase().matchAll(new RegExp(CURRENCY.source, 'g'))].map((match) => match[1]));
-  const currency = counts.sort((a, b) => counts.filter((c) => c === b).length - counts.filter((c) => c === a).length)[0] ?? null;
-  const shipmentText = lines.find((line) => /\b(ETD|SHIPMENT|DELIVERY)\b/i.test(line))?.replace(/^\s*(SHIPMENT|DELIVERY)\b[\s:.-]*/i, '').trim().slice(0, 255) || null;
+  const currencies = new Map();
+  for (const line of lines) for (const [code] of line.toUpperCase().matchAll(new RegExp(CURRENCY.source, 'g'))) currencies.set(code, (currencies.get(code) ?? 0) + 1);
+  const currency = [...currencies.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const shipmentText = lines
+    .find((line) => /\b(ETD|SHIPMENT|DELIVERY)\b/i.test(line))
+    ?.replace(/^\s*(SHIPMENT|DELIVERY)\b[\s:.-]*/i, '')
+    .trim()
+    .slice(0, 255) || null;
   const month = shipmentText?.toUpperCase().match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?\s*(20\d{2})\b/);
-  const variationText = lines.find((line) => /(\+\s*\/?\s*-?|±|PLUS|MINUS|MORE OR LESS|UP TO)(\s+OF)?\s*\d+(\.\d+)?\s*%/i.test(line) && /QUANTIT|AMOUNT|TOLERANCE|VARIATION|MORE OR LESS/i.test(line))?.trim() ?? null;
+  const variationText = lines.find((line) =>
+    /(\+\s*\/?\s*-?|±|PLUS|MINUS|MORE OR LESS|UP TO)(\s+OF)?\s*\d+(\.\d+)?\s*%/i.test(line) && /QUANTIT|\bQTY\b|TOLERANCE|VARIATION|MORE OR LESS/i.test(line)
+    && (/QUANTIT|\bQTY\b|\bTONS?\b|\bTONNES?\b|\bMTS?\b|\bKGS?\b/i.test(line) || !/\b(AMOUNT|VALUE|PRICE|GSM|GRAMMAGE|THICKNESS|CALIPER|MOISTURE|BRIGHTNESS)\b/i.test(line))
+  )?.trim() ?? null;
   return {
     poNumber,
     reference: kind === 'SC' ? contract : kind === 'PO' ? poNumber : null,
@@ -107,9 +129,20 @@ const routeField = (field) => {
 /** Textract blocks to lines, plus located, scored fields for each number */
 export const parseTextract = (blocks, { kind, hasText, aliases }) => {
   const byId = new Map(blocks.map((block) => [block.Id, block]));
-  const children = (block) => (block.Relationships ?? []).filter((relation) => relation.Type === 'CHILD').flatMap((relation) => relation.Ids).map((id) => byId.get(id)).filter(Boolean);
+  const children = (block) =>
+    (block.Relationships ?? [])
+      .filter((relation) => relation.Type === 'CHILD')
+      .flatMap((relation) => relation.Ids)
+      .map((id) => byId.get(id))
+      .filter(Boolean);
   const words = (cell) => children(cell).filter((block) => block.BlockType === 'WORD');
-  const textOf = (cell) => (cell ? words(cell).map((word) => word.Text).join(' ').trim() : '');
+  const textOf = (cell) =>
+    cell
+      ? words(cell)
+        .map((word) => word.Text)
+        .join(' ')
+        .trim()
+      : '';
   const lineTexts = blocks.filter((block) => block.BlockType === 'LINE').map((block) => block.Text);
   const details = readDetails(lineTexts, kind);
 
@@ -124,13 +157,24 @@ export const parseTextract = (blocks, { kind, hasText, aliases }) => {
     const headers = headerRows.length ? headerRows : rowNumbers.slice(0, 1);
     const columns = {};
     for (const row of headers) for (const [column, cell] of Object.entries(grid.get(row))) columns[column] = `${columns[column] ?? ''} ${textOf(cell)}`.trim();
-    const roles = Object.fromEntries(Object.entries(columns).map(([column, header]) => [roleOf(header), Number(column)]).filter(([role]) => role).reverse());
+    const roles = Object.fromEntries(
+      Object.entries(columns)
+        .map(([column, header]) => [roleOf(header), Number(column)])
+        .filter(([role]) => role)
+        .reverse()
+    );
     if (!roles.quantity) continue;
 
     for (const row of rowNumbers.filter((number) => !headers.includes(number))) {
       const cells = grid.get(row);
       const at = (role) => (roles[role] ? cells[roles[role]] : null);
-      const description = roles.description ? textOf(at('description')) : Object.entries(cells).filter(([column]) => !Object.values(roles).includes(Number(column))).map(([, cell]) => textOf(cell)).join(' ').trim();
+      const description = roles.description
+        ? textOf(at('description'))
+        : Object.entries(cells)
+          .filter(([column]) => !Object.values(roles).includes(Number(column)))
+          .map(([, cell]) => textOf(cell))
+          .join(' ')
+          .trim();
       const field = (role, n, label) => {
         const cell = at(role);
         const read = textOf(cell);
@@ -139,10 +183,19 @@ export const parseTextract = (blocks, { kind, hasText, aliases }) => {
         return { id: `line-${n}-${role}`, line: n, key: role, label, read, value: toNumber(read), confidence: round(confidence, 1), page: cell?.Page ?? 1, polygon: cell?.Geometry?.Polygon ?? null };
       };
 
-      if (/\bTOTAL\b/i.test(description) && roles.amount) {
-        const total = field('amount', 'total', 'Contract total');
-        const reason = total.value != null && amounts && Math.abs(total.value - amounts) > 0.01 ? `Lines add up to ${money(amounts)}` : undefined;
-        if (textOf(at('amount'))) fields.push(routeField({ ...total, id: 'total', reason, expect: amounts ? { value: round(amounts, 2), working: 'the sum of the lines' } : null }));
+      const label = description
+        || textOf(at('code'))
+        || Object.entries(cells)
+          .filter(([column]) => ![roles.quantity, roles.price, roles.amount].includes(Number(column)))
+          .map(([, cell]) => textOf(cell))
+          .find(Boolean)
+        || '';
+      if (SUMMARY.test(label)) {
+        if (roles.amount && textOf(at('amount'))) {
+          const total = field('amount', 'total', 'Contract total');
+          const reason = total.value != null && amounts && Math.abs(total.value - amounts) > 0.01 ? `Lines add up to ${money(amounts)}` : undefined;
+          fields.push(routeField({ ...total, id: 'total', reason, expect: amounts ? { value: round(amounts, 2), working: 'the sum of the lines' } : null }));
+        }
 
         continue;
       }
@@ -174,19 +227,29 @@ export const parseTextract = (blocks, { kind, hasText, aliases }) => {
 /** Spreadsheet rows to lines, finding the header row by name */
 export const parseRows = (rows, { kind, aliases }) => {
   const headerIndex = rows.findIndex((row) => row.map(roleOf).includes('quantity') && row.map(roleOf).filter(Boolean).length >= 2);
-  const details = readDetails(rows.map((row) => row.join(' ')), kind);
+  const details = readDetails(
+    rows.map((row) => row.join(' ')),
+    kind
+  );
   if (headerIndex === -1) return { kind, source: 'spreadsheet', ...details, lines: [], fields: [], error: 'No column of quantities was found in this sheet.' };
 
   const header = rows[headerIndex];
-  const roles = Object.fromEntries(header.map((title, column) => [roleOf(title), column]).filter(([role]) => role).reverse());
+  const roles = Object.fromEntries(
+    header
+      .map((title, column) => [roleOf(title), column])
+      .filter(([role]) => role)
+      .reverse()
+  );
+  const labelOf = (row) =>
+    (roles.description != null && row[roles.description]?.trim()) || (roles.code != null && row[roles.code]?.trim()) || row.find((cell, column) => ![roles.quantity, roles.price, roles.amount].includes(column) && cell?.trim()) || '';
   const lines = rows
     .slice(headerIndex + 1)
-    .filter((row) => toNumber(row[roles.quantity]) != null && !/\bTOTAL\b/i.test(row.join(' ')))
+    .filter((row) => toNumber(row[roles.quantity]) != null && !SUMMARY.test(labelOf(row)))
     .map((row, index) =>
       makeLine({
         lineNo: index + 1,
         code: row[roles.code]?.trim(),
-        description: (roles.description == null ? '' : row[roles.description] ?? '').trim(),
+        description: (roles.description == null ? '' : (row[roles.description] ?? '')).trim(),
         quantityText: row[roles.quantity]?.trim(),
         priceText: row[roles.price]?.trim(),
         unit: unitOf(row[roles.quantity], header[roles.quantity]) ?? 'MT',
@@ -206,9 +269,15 @@ export const readLocally = (extension, body, { kind, aliases }) => {
   try {
     if (extension === 'csv') return parseRows(readCsv(body), { kind, aliases });
 
-    const sheets = readXlsx(body);
-    const readings = sheets.map((sheet) => ({ ...parseRows(sheet.rows, { kind, aliases }), sheet: sheet.name }));
-    return readings.find((reading) => !reading.error) ?? { ...readings[0], error: `No sheet has a table with a quantity column${sheets.length > 1 ? ` (checked ${sheets.map((sheet) => sheet.name).join(', ')})` : ''}.` };
+    const sheets = openXlsx(body);
+    let first = null;
+    for (const sheet of sheets) {
+      const reading = { ...parseRows(sheet.read(), { kind, aliases }), sheet: sheet.name };
+      if (!reading.error) return reading;
+
+      first ??= reading;
+    }
+    return { ...first, error: `No sheet has a table with a quantity column${sheets.length > 1 ? ` (checked ${sheets.map((sheet) => sheet.name).join(', ')})` : ''}.` };
   } catch {
     return { kind, source: 'spreadsheet', lines: [], fields: [], error: "This sheet couldn't be read. Check that it opens, then upload it again." };
   }
@@ -248,23 +317,35 @@ const decodeXml = (text) =>
 const textNodes = (xml) => [...xml.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((match) => decodeXml(match[1])).join('');
 
 /** Cell values of one worksheet's XML, as rows */
-const sheetRows = (sheet, shared) => {
-  const rows = [];
+const sheetRows = (sheet, shared, budget) => {
+  const rows = new Map();
   for (const [, attributes, body = ''] of sheet.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-    const [, letters, row] = attributes.match(/r="([A-Z]+)(\d+)"/) ?? [];
+    const [, letters, row] = attributes.match(/r="([A-Z]{1,3})(\d+)"/) ?? [];
     if (!letters) continue;
 
     const column = [...letters].reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0) - 1;
     const type = attributes.match(/t="(\w+)"/)?.[1];
     const raw = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
     const value = type === 's' ? shared[Number(raw)] : type === 'inlineStr' ? textNodes(body) : raw == null ? '' : decodeXml(raw);
-    (rows[Number(row) - 1] ??= [])[column] = /^-?\d+\.\d{7,}$/.test(value ?? '') ? String(round(Number(value), 6)) : (value ?? '');
+    if (value == null || value === '') continue;
+
+    const number = Number(row);
+    const cells = rows.get(number) ?? rows.set(number, []).get(number);
+    cells[column] = (!type || type === 'n') && /^-?\d+\.\d{7,}$/.test(value) ? String(round(Number(value), 6)) : value;
   }
-  return rows.filter(Boolean).map((row) => Array.from(row, (value) => value ?? ''));
+  return [...rows.keys()]
+    .sort((a, b) => a - b)
+    .map((number) => {
+      const row = rows.get(number);
+      budget.cells += row.length;
+      if (budget.cells > MAX_CELLS) throw new Error('Worksheet is too wide');
+
+      return Array.from(row, (value) => value ?? '');
+    });
 };
 
-/** Every worksheet of an .xlsx as `{ name, rows }`, in workbook order, read from the zip directly */
-export const readXlsx = (buffer) => {
+/** Opens an .xlsx zip and returns lazy worksheet readers in workbook order */
+const openXlsx = (buffer) => {
   const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   if (end === -1) throw new Error('Not a zip file');
 
@@ -279,15 +360,25 @@ export const readXlsx = (buffer) => {
     offset += 46 + nameLength + extraLength + commentLength;
   }
 
-  const shared = entries.has('xl/sharedStrings.xml') ? [...entries.get('xl/sharedStrings.xml')().matchAll(/<si>([\s\S]*?)<\/si>/g)].map((match) => textNodes(match[1])) : [];
+  const budget = { cells: 0 };
+  let shared;
+  const sharedStrings = () => (shared ??= entries.has('xl/sharedStrings.xml')
+    ? [
+      ...entries
+        .get('xl/sharedStrings.xml')()
+        .matchAll(/<si>([\s\S]*?)<\/si>/g)
+    ].map((match) => textNodes(match[1]))
+    : []);
   const relations = entries.get('xl/_rels/workbook.xml.rels')?.() ?? '';
   const pathOf = (relation) => {
     const target = relation && relations.match(new RegExp(`Id="${relation}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${relation}"`));
     return target ? `xl/${(target[1] ?? target[2]).replace(/^\/?xl\//, '')}` : null;
   };
-  const listed = [...(entries.get('xl/workbook.xml')?.() ?? '').matchAll(/<sheet\b([^>]*?)\/?>/g)]
-    .map(([, attributes]) => ({ name: decodeXml(attributes.match(/name="([^"]*)"/)?.[1] ?? ''), path: pathOf(attributes.match(/r:id="([^"]+)"/)?.[1]) }))
+  const listed = [...(entries.get('xl/workbook.xml')?.() ?? '').matchAll(/<sheet\b([^>]*?)\/?>/g)].map(([, attributes]) => ({ name: decodeXml(attributes.match(/name="([^"]*)"/)?.[1] ?? ''), path: pathOf(attributes.match(/r:id="([^"]+)"/)?.[1]) }))
     .filter((sheet) => sheet.path && entries.has(sheet.path));
   const sheets = listed.length ? listed : [{ name: 'Sheet1', path: 'xl/worksheets/sheet1.xml' }];
-  return sheets.map(({ name, path }) => ({ name, rows: sheetRows(entries.get(path)?.() ?? '', shared) }));
+  return sheets.map(({ name, path }) => ({ name, read: () => sheetRows(entries.get(path)?.() ?? '', sharedStrings(), budget) }));
 };
+
+/** Every worksheet of an .xlsx as `{ name, rows }`, in workbook order, read from the zip directly */
+export const readXlsx = (buffer) => openXlsx(buffer).map(({ name, read }) => ({ name, rows: read() }));

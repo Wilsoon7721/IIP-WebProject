@@ -126,7 +126,7 @@ const ScanPage = ({ page, viewBox, className, children }) => {
   );
 };
 
-const UploadForm = ({ revisionOf, storageReady }) => {
+const UploadForm = ({ revisionOf, storageReady, userId }) => {
   const scope = `reports.upload:${revisionOf ?? 'new'}`;
   const [step, setStep] = useKeptState(scope, 'step', 'add');
   const [poNumber, setPoNumber] = useKeptState(scope, 'poNumber', revisionOf ?? '');
@@ -143,10 +143,11 @@ const UploadForm = ({ revisionOf, storageReady }) => {
   const [result, setResult] = useKeptState(scope, 'result', null);
   const [saveError, setSaveError] = useKeptState(scope, 'saveError', null);
   const flow = keptRef(scope, 'flow');
+  const readRun = keptRef(scope, 'readRun');
 
   // After a reload, picks the batch back up from the uploads the server already has
   useEffect(() => {
-    restoreTasks();
+    restoreTasks(userId);
     const resume = taskOf(scope)?.resume;
     if (!resume || keptValue(scope, 'step')) return;
 
@@ -156,7 +157,7 @@ const UploadForm = ({ revisionOf, storageReady }) => {
     if (resume.po) setPoNumber(resume.po);
 
     read(restored, resume.po);
-  }, []);
+  }, [userId]);
 
   // A saved upload is forgotten once the page is left, so the next visit starts fresh
   useEffect(() => () => {
@@ -168,7 +169,7 @@ const UploadForm = ({ revisionOf, storageReady }) => {
   }, [scope, flow]);
 
   const pick = (kind, file) => {
-    if (!file) return;
+    if (!file || step === 'reading') return;
 
     const error = checkFile(file);
     setSlotErrors((current) => ({ ...current, [kind]: error }));
@@ -177,9 +178,16 @@ const UploadForm = ({ revisionOf, storageReady }) => {
   const remove = (kind) => {
     setFiles((current) => ({ ...current, [kind]: null }));
     setReadings((current) => current.filter((reading) => reading.kind !== kind));
+    const currentTask = taskOf(scope);
+    if (currentTask?.resume) {
+      const uploads = Object.fromEntries(Object.entries(currentTask.resume.uploads).filter(([slot]) => slot !== kind));
+      setTask(scope, Object.keys(uploads).length ? { resume: { ...currentTask.resume, uploads } } : null);
+    }
   };
 
   const read = async (picked = files, po = poNumber.trim() || revisionOf) => {
+    const runId = {};
+    readRun.current = runId;
     setStep('reading');
     setDrafts({});
     setAnswers({});
@@ -193,6 +201,7 @@ const UploadForm = ({ revisionOf, storageReady }) => {
     let finished = 0;
     setTask(scope, {
       ...task,
+      hidden: false,
       status: 'running',
       poll: null,
       title: `Reading ${chosenFiles.length} ${chosenFiles.length === 1 ? 'document' : 'documents'}${po ? ` for PO ${po}` : ''}`,
@@ -203,18 +212,22 @@ const UploadForm = ({ revisionOf, storageReady }) => {
     // Once every file is in S3, the server can finish without this tab
     const onStarted = (kind, file) => (id) => {
       started[kind] = { id, name: file.name, size: file.size };
-      if (Object.keys(started).length < chosenFiles.length) return;
+      if (readRun.current !== runId || Object.keys(started).length < chosenFiles.length) return;
 
       const ids = Object.values(started).map((upload) => upload.id).join(',');
-      setTask(scope, { poll: `/api/reports/uploads/progress?ids=${ids}`, resume: { po, uploads: started } });
+      if (taskOf(scope)?.status === 'running') setTask(scope, { poll: `/api/reports/uploads/progress?ids=${ids}`, resume: { po, uploads: started } });
+      else if (taskOf(scope)) setTask(scope, { resume: { po, uploads: started } });
     };
     const stored = await Promise.all(
       chosenFiles.map(async ([kind, file]) => {
         const outcome = await storeAndRead(kind, file, flow.current, (state) => setProgress((current) => ({ ...current, [kind]: state })), onStarted(kind, file));
-        setTask(scope, { done: ++finished });
+        if (readRun.current === runId && taskOf(scope)?.status === 'running') setTask(scope, { done: ++finished });
+
         return outcome;
       })
     );
+    if (readRun.current !== runId) return;
+
     const next = chosenFiles.map(([kind, file], index) => {
       const { error, upload, reading } = stored[index];
       return error || !reading ? { kind, fileName: file.name, error: error ?? 'Nothing could be read from this file.' } : { ...reading, kind, fileName: file.name, upload };
@@ -227,6 +240,8 @@ const UploadForm = ({ revisionOf, storageReady }) => {
     const found = po || [...new Set(next.map((reading) => reading.poNumber).filter(Boolean))].join(', ');
     setTask(scope, {
       ...task,
+      hidden: false,
+      resume: Object.keys(started).length ? { po, uploads: started } : null,
       status: failed ? 'failed' : 'done',
       title: `Documents read${found ? ` for PO ${found}` : ''}`,
       detail: [failed && `${failed} couldn't be read`, toCheck && `${toCheck} ${toCheck === 1 ? 'value' : 'values'} to check by hand`].filter(Boolean).join(', ') || 'Ready to save and check',
@@ -275,6 +290,7 @@ const UploadForm = ({ revisionOf, storageReady }) => {
     }
 
     setResult(saved);
+    setTask(scope, null);
 
     settleFlow('succeeded');
     setStep('done');
@@ -283,6 +299,8 @@ const UploadForm = ({ revisionOf, storageReady }) => {
     if (flow.current) closeFlow(flow.current);
 
     flow.current = null;
+    readRun.current = null;
+    setTask(scope, null);
     setProgress({});
     setFiles(EMPTY);
     setReadings([]);
@@ -371,6 +389,8 @@ const UploadForm = ({ revisionOf, storageReady }) => {
                       <label
                         data-track='exception-reports.upload-pick'
                         onDragOver={(event) => {
+                          if (step === 'reading') return;
+
                           event.preventDefault();
                           setDragging(kind);
                         }}
@@ -381,12 +401,23 @@ const UploadForm = ({ revisionOf, storageReady }) => {
                           pick(kind, event.dataTransfer.files[0]);
                         }}
                         className={`flex h-36 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-4 text-center transition-colors ${
-                          dragging === kind ? 'border-brand-500 bg-brand-50' : error ? 'border-red-300 bg-red-50' : 'border-neutral-300 hover:border-brand-400 hover:bg-neutral-50'
+                          step === 'reading'
+                            ? 'pointer-events-none border-neutral-200 bg-neutral-50 opacity-60'
+                            : dragging === kind
+                            ? 'border-brand-500 bg-brand-50'
+                            : error
+                            ? 'border-red-300 bg-red-50'
+                            : 'border-neutral-300 hover:border-brand-400 hover:bg-neutral-50'
                         }`}>
                         <Upload className={`size-5 ${error ? 'text-red-500' : 'text-neutral-400'}`} />
                         <span className='text-sm font-medium text-neutral-700'>Drop a file or browse</span>
                         <span className='text-xs text-neutral-500'>{hint}</span>
-                        <input type='file' accept={EXTENSIONS.map((extension) => `.${extension}`).join(',')} className='sr-only' onChange={(event) => pick(kind, event.target.files[0])} />
+                        <input
+                          type='file'
+                          disabled={step === 'reading'}
+                          accept={EXTENSIONS.map((extension) => `.${extension}`).join(',')}
+                          className='sr-only'
+                          onChange={(event) => pick(kind, event.target.files[0])} />
                       </label>
                     )}
                   {error && <p className='mt-1.5 text-xs text-red-700'>{error}</p>}
@@ -397,7 +428,7 @@ const UploadForm = ({ revisionOf, storageReady }) => {
 
           <div className='flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 px-5 py-4'>
             <p className='text-xs text-neutral-500'>Add whichever documents you have. The check runs once the Sales Contract is in.</p>
-            <Button data-track='exception-reports.upload-read' disabled={!storageReady || chosen === 0 || step === 'reading'} onClick={read}>
+            <Button data-track='exception-reports.upload-read' disabled={!storageReady || chosen === 0 || step === 'reading'} onClick={() => read()}>
               {step === 'reading' ? <LoaderCircle className='size-4 animate-spin' /> : <ArrowRight className='size-4' />}
               {step === 'reading' ? `Reading ${chosen} ${chosen === 1 ? 'document' : 'documents'}...` : 'Read documents'}
             </Button>

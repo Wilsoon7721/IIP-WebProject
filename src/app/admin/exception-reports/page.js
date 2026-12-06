@@ -87,9 +87,13 @@ const OrderList = async ({ searchParams }) => {
     sql`
       SELECT o.id, o.po_number, o.supplier_code, o.supplier_name, o.status, o.updated_at, count(*) OVER ()::int AS total,
         (SELECT coalesce(array_agg(DISTINCT d.kind::text), '{}') FROM reports.documents d WHERE d.order_id = o.id AND d.superseded_at IS NULL) AS kinds,
-        (SELECT count(*) FILTER (WHERE e.severity = 'BLOCKING')::int FROM reports.exceptions e WHERE e.order_id = o.id AND e.status = 'OPEN') AS blocking,
-        (SELECT count(*) FILTER (WHERE e.severity = 'INFO')::int FROM reports.exceptions e WHERE e.order_id = o.id AND e.status = 'OPEN') AS info
+        counts.blocking, counts.info
       FROM reports.orders o
+      LEFT JOIN LATERAL (SELECT c.id FROM reports.checks c WHERE c.order_id = o.id ORDER BY c.ran_at DESC LIMIT 1) latest ON true
+      LEFT JOIN LATERAL (
+        SELECT count(*) FILTER (WHERE e.severity = 'BLOCKING')::int AS blocking, count(*) FILTER (WHERE e.severity = 'INFO')::int AS info
+        FROM reports.exceptions e WHERE e.check_id = latest.id AND e.status = 'OPEN'
+      ) counts ON true
       WHERE (${filters.q} = '' OR o.po_number ILIKE ${like} OR o.supplier_name ILIKE ${like} OR o.supplier_code ILIKE ${like})
         AND (${filters.status} = '' OR o.status::text = ${filters.status})
       ORDER BY

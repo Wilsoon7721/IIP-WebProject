@@ -1,5 +1,5 @@
 import { notifications, storage } from '@/app/admin/exception-reports/modules/aws';
-import { collectReading, failReading } from '@/app/admin/exception-reports/modules/collect';
+import { collectReading } from '@/app/admin/exception-reports/modules/collect';
 import { logAudit, startFlow } from '@/lib/audit';
 import { readSnsMessage } from '@/lib/sns';
 import { neon } from '@neondatabase/serverless';
@@ -29,7 +29,10 @@ const textractJobDone = async (request) => {
   const sql = neon(process.env.DATABASE_URL);
   if (job.API === 'StartDocumentAnalysis') {
     const [upload] = await sql`SELECT id, kind, has_text, read_flow_id, textract_job_id, uploaded_by FROM reports.uploads WHERE textract_job_id = ${job.JobId} AND read_status = 'READING'`;
-    if (upload) await collectReading(sql, upload, upload.uploaded_by).catch(() => failReading(sql, upload.id));
+    if (upload) {
+      const ok = await collectReading(sql, upload, upload.uploaded_by).then(() => true, () => false);
+      if (!ok) return Response.json({ error: 'Temporary collection failure' }, { status: 502 });
+    }
   }
 
   return ignored();
@@ -57,7 +60,8 @@ const keyUsed = async (request) => {
   if (seen) return ignored();
 
   const key = objectArn.slice(bucketArn.length);
-  const uploadId = key.match(/^documents\/([0-9a-f-]{36})\//)?.[1];
+  const segment = key.match(/^documents\/([^/]+)\//)?.[1];
+  const uploadId = UUID.test(segment ?? '') ? segment : null;
   const flow = startFlow(sql, 'reports.aws-alert', { status: 'failed' });
   await sql.transaction([
     flow.query,
