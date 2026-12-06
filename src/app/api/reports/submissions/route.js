@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PO_NUMBER = /^[\w-]{1,40}$/;
 const NUMBER = /^\d[\d,]*(\.\d+)?$/;
-const KIND_ORDER = ['REORDER', 'PO', 'SC'];
+const KIND_ORDER = ['PO', 'REORDER', 'SC'];
 const bad = (error, status = 400) => Response.json({ error }, { status });
 
 const round = (value, places) => (value == null ? null : Math.round(Number(value) * 10 ** places) / 10 ** places);

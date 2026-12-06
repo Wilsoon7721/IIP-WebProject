@@ -369,13 +369,18 @@ const openXlsx = (buffer) => {
         .matchAll(/<si>([\s\S]*?)<\/si>/g)
     ].map((match) => textNodes(match[1]))
     : []);
-  const relations = entries.get('xl/_rels/workbook.xml.rels')?.() ?? '';
+  const relations = new Map(
+    [...(entries.get('xl/_rels/workbook.xml.rels')?.() ?? '').matchAll(/<Relationship\b([^>]*?)\/?>/g)].map(([, attributes]) => [decodeXml(attributes.match(/\bId="([^"]*)"/)?.[1] ?? ''), decodeXml(attributes.match(/\bTarget="([^"]*)"/)?.[1] ?? '')])
+      .filter(([id, target]) => id && target)
+  );
   const pathOf = (relation) => {
-    const target = relation && relations.match(new RegExp(`Id="${relation}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${relation}"`));
-    return target ? `xl/${(target[1] ?? target[2]).replace(/^\/?xl\//, '')}` : null;
+    const target = relations.get(relation);
+    return target ? `xl/${target.replace(/^\/?xl\//, '')}` : null;
   };
-  const listed = [...(entries.get('xl/workbook.xml')?.() ?? '').matchAll(/<sheet\b([^>]*?)\/?>/g)].map(([, attributes]) => ({ name: decodeXml(attributes.match(/name="([^"]*)"/)?.[1] ?? ''), path: pathOf(attributes.match(/r:id="([^"]+)"/)?.[1]) }))
-    .filter((sheet) => sheet.path && entries.has(sheet.path));
+  const listed = [...(entries.get('xl/workbook.xml')?.() ?? '').matchAll(/<sheet\b([^>]*?)\/?>/g)].map(([, attributes]) => ({
+    name: decodeXml(attributes.match(/name="([^"]*)"/)?.[1] ?? ''),
+    path: pathOf(decodeXml(attributes.match(/r:id="([^"]+)"/)?.[1] ?? ''))
+  })).filter((sheet) => sheet.path && entries.has(sheet.path));
   const sheets = listed.length ? listed : [{ name: 'Sheet1', path: 'xl/worksheets/sheet1.xml' }];
   return sheets.map(({ name, path }) => ({ name, read: () => sheetRows(entries.get(path)?.() ?? '', sharedStrings(), budget) }));
 };

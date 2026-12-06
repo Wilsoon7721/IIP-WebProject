@@ -3,6 +3,7 @@
 const number = (value) => (value == null ? null : Number(value));
 const round = (value, places) => (value == null ? null : Math.round(Number(value) * 10 ** places) / 10 ** places);
 const sizeKey = (line) => [number(line.gsm), number(line.width_mm), number(line.length_mm)].join('|');
+const hasSize = (line) => number(line.gsm) != null || number(line.width_mm) != null || number(line.length_mm) != null;
 const canonicalUnit = (unit) => {
   const raw = String(unit ?? '').trim().toUpperCase();
   if (!raw || /^(?:M\/?TONS?|MTS?|TNE|TONNES?|TONS?)$/.test(raw)) return 'MT';
@@ -92,10 +93,14 @@ export const pair = (lines, candidates, matchers) => {
 };
 
 export const PO_SC_MATCHERS = [
+  (line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code,
   (line, candidate) => sizeKey(line) === sizeKey(candidate) && Boolean(line.grade && candidate.grade) && line.grade === candidate.grade,
-  (line, candidate) => sizeKey(line) === sizeKey(candidate) && (!line.grade || !candidate.grade)
+  (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate) && (!line.grade || !candidate.grade)
 ];
-export const REORDER_PO_MATCHERS = [(line, candidate) => Boolean(line.stock_code) && line.stock_code === candidate.stock_code, (line, candidate) => sizeKey(line) === sizeKey(candidate)];
+export const REORDER_PO_MATCHERS = [
+  (line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code,
+  (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate)
+];
 
 /** PO against SC is blocking unless the SC's own clause covers the quantity; re-order against PO is information */
 export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }, { previousClause = null } = {}) => {
