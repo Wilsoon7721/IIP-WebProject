@@ -15,7 +15,7 @@ const SUMMARY = /^\s*(?:(?:SUB|GRAND|CONTRACT|ORDER|INVOICE|OVERALL|PAGE|NET)\s*
 /** Column roles by header text; order matters so "USD/MT" is a price and "Total Quantity" is a quantity */
 const ROLES = [
   ['amount', /AMOUNT|VALUE|\bSUM\b|TOTAL\s+PRICE/],
-  ['price', /PRICE|RATE|\bU\/?P\b|[A-Z]{3}\s*\/\s*(?:MTS?|TONS?|M\/TONS?|KGS?)\b|PER\s+(?:MTS?|TONS?|KGS?)\b/],
+  ['price', /PRICE|RATE|\bU\/?P\b|[A-Z]{3}\s*\/\s*(?:MTS?|TONS?|TONNES?|M\/TONS?|KGS?)\b|PER\s+(?:MTS?|TONS?|TONNES?|KGS?)\b/],
   ['quantity', /QTY|QUANTITY|TO\s*BUY|M\/?TONS?\b|\bMTS?\b|\bTNE\b|TONNES?|\bTONS?\b|\bKGS?\b/],
   ['amount', /\bTOTAL\b/],
   ['code', /STOCK|CODE|ITEM\s*NO|SKU/],
@@ -246,10 +246,12 @@ export const parseRows = (rows, { kind, aliases }) => {
       .map((column) => row[column]?.trim())
       .filter(Boolean)
       .join(' ');
-  const labelOf = (row) => describeRow(row) || (roles.code != null && row[roles.code]?.trim()) || row.find((cell, column) => ![roles.quantity, roles.price, roles.amount].includes(column) && cell?.trim()) || '';
+  const labelOf = (row) =>
+    (roles.description != null && row[roles.description]?.trim()) || (roles.code != null && row[roles.code]?.trim()) || row.find((cell, column) => ![roles.quantity, roles.price, roles.amount].includes(column) && cell?.trim()) || '';
+  const isSummary = (row) => [labelOf(row), ...descriptions.map((column) => row[column])].some((text) => SUMMARY.test(text ?? ''));
   const lines = rows
     .slice(headerIndex + 1)
-    .filter((row) => toNumber(row[roles.quantity]) != null && !SUMMARY.test(labelOf(row)))
+    .filter((row) => toNumber(row[roles.quantity]) != null && !isSummary(row))
     .map((row, index) =>
       makeLine({
         lineNo: index + 1,
