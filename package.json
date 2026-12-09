@@ -17,7 +17,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1166.0",
     "pdfjs-dist": "^6.5.438",
     "@neondatabase/serverless": "^1.2.2",
-    "framer-motion": "^14.14.0",
+    "framer-motion": "^15.0.1",
     "lucide-react": "^1.82.0",
     "next": "16.4.6",
     "react": "19.3.1",
