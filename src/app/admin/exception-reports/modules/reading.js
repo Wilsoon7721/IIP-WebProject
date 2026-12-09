@@ -15,8 +15,8 @@ const SUMMARY = /^\s*(?:(?:SUB|GRAND|CONTRACT|ORDER|INVOICE|OVERALL|PAGE|NET)\s*
 /** Column roles by header text; order matters so "USD/MT" is a price and "Total Quantity" is a quantity */
 const ROLES = [
   ['amount', /AMOUNT|VALUE|\bSUM\b|TOTAL\s+PRICE/],
-  ['price', /PRICE|RATE|\bU\/?P\b|[A-Z]{3}\s*\/\s*(?:MT|TON|M\/TON|KGS?)|PER\s+(?:MT|TON|KGS?)/],
-  ['quantity', /QTY|QUANTITY|M\/?TONS?\b|\bMTS?\b|\bTNE\b|TONNES?|\bTONS?\b|\bKGS?\b/],
+  ['price', /PRICE|RATE|\bU\/?P\b|[A-Z]{3}\s*\/\s*(?:MTS?|TONS?|M\/TONS?|KGS?)\b|PER\s+(?:MTS?|TONS?|KGS?)\b/],
+  ['quantity', /QTY|QUANTITY|TO\s*BUY|M\/?TONS?\b|\bMTS?\b|\bTNE\b|TONNES?|\bTONS?\b|\bKGS?\b/],
   ['amount', /\bTOTAL\b/],
   ['code', /STOCK|CODE|ITEM\s*NO|SKU/],
   ['description', /DESC|PARTICULAR|PRODUCT|ITEM|SPECIFICATION|GRADE|COMMODITY/]
@@ -240,8 +240,13 @@ export const parseRows = (rows, { kind, aliases }) => {
       .filter(([role]) => role)
       .reverse()
   );
-  const labelOf = (row) =>
-    (roles.description != null && row[roles.description]?.trim()) || (roles.code != null && row[roles.code]?.trim()) || row.find((cell, column) => ![roles.quantity, roles.price, roles.amount].includes(column) && cell?.trim()) || '';
+  const descriptions = header.flatMap((title, column) => (roleOf(title) === 'description' ? [column] : []));
+  const describeRow = (row) =>
+    descriptions
+      .map((column) => row[column]?.trim())
+      .filter(Boolean)
+      .join(' ');
+  const labelOf = (row) => describeRow(row) || (roles.code != null && row[roles.code]?.trim()) || row.find((cell, column) => ![roles.quantity, roles.price, roles.amount].includes(column) && cell?.trim()) || '';
   const lines = rows
     .slice(headerIndex + 1)
     .filter((row) => toNumber(row[roles.quantity]) != null && !SUMMARY.test(labelOf(row)))
@@ -249,7 +254,7 @@ export const parseRows = (rows, { kind, aliases }) => {
       makeLine({
         lineNo: index + 1,
         code: row[roles.code]?.trim(),
-        description: (roles.description == null ? '' : (row[roles.description] ?? '')).trim(),
+        description: describeRow(row),
         quantityText: row[roles.quantity]?.trim(),
         priceText: row[roles.price]?.trim(),
         unit: unitOf(row[roles.quantity], header[roles.quantity]) ?? 'MT',
@@ -314,6 +319,8 @@ export const readCsv = (buffer) => {
 const XML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const decodeXml = (text) =>
   text.replace(/&(#x?[0-9a-f]+|\w+);/gi, (match, entity) => (entity[0] === '#' ? String.fromCodePoint(Number.parseInt(entity.slice(entity[1] === 'x' ? 2 : 1), entity[1] === 'x' ? 16 : 10)) : (XML_ENTITIES[entity] ?? match)));
+/** Excel's `_xHHHH_` escapes, dropping control characters they decode to */
+const decodeExcel = (text) => text.replace(/_x([0-9a-f]{4})_/gi, (match, hex) => String.fromCodePoint(Number.parseInt(hex, 16))).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
 const textNodes = (xml) => [...xml.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((match) => decodeXml(match[1])).join('');
 
 /** Cell values of one worksheet's XML, as rows */
@@ -326,7 +333,8 @@ const sheetRows = (sheet, shared, budget) => {
     const column = [...letters].reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0) - 1;
     const type = attributes.match(/t="(\w+)"/)?.[1];
     const raw = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
-    const value = type === 's' ? shared[Number(raw)] : type === 'inlineStr' ? textNodes(body) : raw == null ? '' : decodeXml(raw);
+    const text = type === 's' ? shared[Number(raw)] : type === 'inlineStr' ? textNodes(body) : raw == null ? '' : decodeXml(raw);
+    const value = text == null ? text : decodeExcel(text);
     if (value == null || value === '') continue;
 
     const number = Number(row);
@@ -377,10 +385,12 @@ const openXlsx = (buffer) => {
     const target = relations.get(relation);
     return target ? `xl/${target.replace(/^\/?xl\//, '')}` : null;
   };
-  const listed = [...(entries.get('xl/workbook.xml')?.() ?? '').matchAll(/<sheet\b([^>]*?)\/?>/g)].map(([, attributes]) => ({
-    name: decodeXml(attributes.match(/name="([^"]*)"/)?.[1] ?? ''),
-    path: pathOf(decodeXml(attributes.match(/r:id="([^"]+)"/)?.[1] ?? ''))
-  })).filter((sheet) => sheet.path && entries.has(sheet.path));
+  const listed = [...(entries.get('xl/workbook.xml')?.() ?? '').matchAll(/<sheet\b([^>]*?)\/?>/g)]
+    .map(([, attributes]) => ({
+      name: decodeXml(attributes.match(/name="([^"]*)"/)?.[1] ?? ''),
+      path: pathOf(decodeXml(attributes.match(/r:id="([^"]+)"/)?.[1] ?? ''))
+    }))
+    .filter((sheet) => sheet.path && entries.has(sheet.path));
   const sheets = listed.length ? listed : [{ name: 'Sheet1', path: 'xl/worksheets/sheet1.xml' }];
   return sheets.map(({ name, path }) => ({ name, read: () => sheetRows(entries.get(path)?.() ?? '', sharedStrings(), budget) }));
 };
