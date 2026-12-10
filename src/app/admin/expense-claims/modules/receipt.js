@@ -2,7 +2,7 @@ import { findDate, round2, toAmount } from './values';
 
 const CONFIRM_BELOW = 90;
 const ESCALATE_BELOW = 60;
-const AMOUNT = /(?:S\$|US\$|RM|SGD|USD|MYR|EUR|GBP|JPY|CNY|RMB|[$€£¥])?\s?-?\(?\d{1,3}(?:,\d{3})*\.\d{2}\)?(?!\d)|(?<![\d,.])-?\d+\.\d{2}(?!\d)/gi;
+const AMOUNT = /(?:S\$|US\$|RM|SGD|USD|MYR|EUR|GBP|JPY|CNY|RMB|[$€£¥])?\s?-?\(?\d{1,3}(?:,\d{3})*\.\d{2}\)?(?!\d)|(?<![\d,.])-?\(?\d+\.\d{2}\)?(?!\d)/gi;
 const TOTAL = /\b(GRAND\s*TOTAL|TOTAL\s*(AMOUNT|PAID|DUE|PAYABLE|CHARGED|\(?SGD\)?|\(?USD\)?)?|AMOUNT\s*(PAID|DUE|PAYABLE|CHARGED)|NETT?\s*(TOTAL|AMOUNT)|BALANCE\s*DUE|YOU\s*PAID|TOTAL\s*FARE|FARE\s*PAID)\b/i;
 const NOT_TOTAL = /SUB\s*-?\s*TOTAL|TOTAL\s*(SAVINGS?|DISCOUNTS?|QTY|QUANTITY|ITEMS?|EXCL|BEFORE|TAX|GST|VAT)|BEFORE\s*(GST|TAX)|EXCL(UDING|\.)?\s*(GST|TAX|VAT)|NO\.?\s*OF\s*ITEMS/i;
 const SUBTOTAL = /SUB\s*-?\s*TOTAL/i;
