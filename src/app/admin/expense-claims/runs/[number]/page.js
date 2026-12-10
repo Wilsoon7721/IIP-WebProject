@@ -10,7 +10,7 @@ import { valuesOf } from '../../modules/receipt';
 import { displayDate, money } from '../../modules/values';
 import RunStatus, { ROUTES } from '../../RunStatus';
 import ClaimsTable from './ClaimsTable';
-import { ConfirmAction, ShowChangesButton } from './RunActions';
+import { ChangesButton, ConfirmAction } from './RunActions';
 
 export const metadata = { title: 'Run Info' };
 
@@ -233,7 +233,7 @@ const RunChanges = async ({ runId, canAudit }) => {
     outcome: event.outcome,
     detail: eventDetail(event)
   }));
-  return <ShowChangesButton changes={changes} />;
+  return <ChangesButton changes={changes} />;
 };
 
 const RunHeading = async ({ params }) => {
