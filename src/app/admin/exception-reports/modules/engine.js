@@ -65,7 +65,10 @@ export const pair = (lines, candidates, matchers) => {
     for (const line of lines) {
       if (matched.has(line.id)) continue;
 
-      const found = candidates.find((candidate) => !used.has(candidate.id) && matches(line, candidate));
+      const test = matches.unique ?? matches;
+      const options = candidates.filter((candidate) => !used.has(candidate.id) && test(line, candidate));
+      const rivals = matches.unique && options.length === 1 ? lines.filter((other) => !matched.has(other.id) && test(other, options[0])) : [];
+      const found = matches.unique ? (options.length === 1 && rivals.length === 1 ? options[0] : null) : options[0];
       if (found) {
         used.add(found.id);
         matched.set(line.id, found);
@@ -90,13 +93,16 @@ const nameWords = (grade) =>
       .filter((word) => word.length >= 3 && /[A-Z]/.test(word) && !GENERIC_WORDS.has(word))
   );
 const shareName = (a, b) => [...nameWords(a)].some((word) => nameWords(b).has(word));
+const sameName = (a, b) => nameWords(a).size > 0 && [...nameWords(a)].sort().join() === [...nameWords(b)].sort().join();
 const fullSpec = (line) => number(line.gsm) != null && number(line.width_mm) != null && number(line.length_mm) != null;
 
 export const PO_SC_MATCHERS = [
   (line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code && compatibleSpecs(line, candidate),
   (line, candidate) => sizeKey(line) === sizeKey(candidate) && Boolean(line.grade && candidate.grade) && line.grade === candidate.grade,
   (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate) && (!line.grade || !candidate.grade),
-  (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate) && shareName(line.grade, candidate.grade),
+  // Name matches only pair when exactly one line and one candidate fit, so row order never decides
+  { unique: (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate) && sameName(line.grade, candidate.grade) },
+  { unique: (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate) && shareName(line.grade, candidate.grade) },
   (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate)
 ];
 export const REORDER_PO_MATCHERS = [(line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code, (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate)];
