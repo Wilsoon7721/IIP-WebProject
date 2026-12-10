@@ -83,14 +83,21 @@ const runCheck = async (sql, user, runId, version, corrections = {}) => {
   const flags = carryOver(found, previous);
   const open = flags.filter((flag) => flag.status === 'OPEN');
   const count = (severity, list = open) => list.filter((flag) => flag.severity === severity).length;
-  const status = open.some((flag) => flag.severity !== 'INFO') ? 'NEEDS_REVIEW' : 'CLEARED';
+  const status = receipts.some((receipt) => receipt.read_status === 'READING') ? 'READING' : open.some((flag) => flag.severity !== 'INFO') ? 'NEEDS_REVIEW' : 'CLEARED';
 
   const checkId = randomUUID();
   const flow = startFlow(sql, 'claims.check', { userId: user.id, parentFlowId: user.parent_flow_id ?? null, status: 'succeeded' });
   const resource = { table: 'claims.runs', id: runId };
   const updates = checked.map((receipt) => ({ id: receipt.id, claim_item_id: receipt.claim_item_id, corrections: receipt.corrections }));
   const written = await sql.transaction([
-    sql`SELECT (CASE WHEN status = 'CLOSED' OR checked_at::text IS DISTINCT FROM ${version} THEN 'run changed' ELSE '0' END)::int FROM claims.runs WHERE id = ${runId} FOR UPDATE`,
+    // Locked first; the next statement then sees anything committed meanwhile: receipts, corrections or flag decisions
+    sql`SELECT 1 FROM claims.runs WHERE id = ${runId} FOR UPDATE`,
+    sql`
+      SELECT (CASE WHEN r.status = 'CLOSED' OR md5(concat_ws('|', r.status, r.checked_at,
+        (SELECT string_agg(x.id || ':' || x.read_status || ':' || coalesce(x.read_at::text, '') || ':' || coalesce(x.corrections::text, ''), ',' ORDER BY x.id) FROM claims.receipts x WHERE x.run_id = r.id),
+        (SELECT string_agg(f.id || ':' || f.status, ',' ORDER BY f.id) FROM claims.flags f WHERE f.run_id = r.id))) IS DISTINCT FROM ${version} THEN 'run changed' ELSE '0' END)::int
+      FROM claims.runs r WHERE r.id = ${runId}
+    `,
     flow.query,
     ...changes.map(({ receipt, field, from, to }) =>
       logAudit(sql, { flowId: flow.id, action: 'RECEIPT_VALUE_CORRECTED', userId: user.id, resource: { table: 'claims.receipts', id: receipt.id }, diff: { [field]: { from: from == null ? null : String(from), to } } })
@@ -138,7 +145,13 @@ export const POST = async (request, { params }) => {
   if (!hasPermission(user, 'claims.review')) return deny(user, { type: 'claims.check', permission: 'claims.review', resource: { table: 'claims.runs', id } });
 
   const sql = neon(process.env.DATABASE_URL);
-  const [run] = await sql`SELECT status, checked_at::text AS version, ARRAY(SELECT r.id::text FROM claims.receipts r WHERE r.run_id = ${id}) AS receipt_ids FROM claims.runs WHERE id = ${id}`;
+  const [run] = await sql`
+    SELECT r.status, md5(concat_ws('|', r.status, r.checked_at,
+      (SELECT string_agg(x.id || ':' || x.read_status || ':' || coalesce(x.read_at::text, '') || ':' || coalesce(x.corrections::text, ''), ',' ORDER BY x.id) FROM claims.receipts x WHERE x.run_id = r.id),
+      (SELECT string_agg(f.id || ':' || f.status, ',' ORDER BY f.id) FROM claims.flags f WHERE f.run_id = r.id))) AS version,
+      ARRAY(SELECT x.id::text FROM claims.receipts x WHERE x.run_id = r.id) AS receipt_ids
+    FROM claims.runs r WHERE r.id = ${id}
+  `;
   if (!run) return Response.json({ error: 'Run not found' }, { status: 404 });
   if (run.status === 'CLOSED') return Response.json({ error: 'This run is closed' }, { status: 409 });
 

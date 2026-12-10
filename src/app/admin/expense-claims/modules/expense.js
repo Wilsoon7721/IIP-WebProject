@@ -78,7 +78,13 @@ export const collectExpense = async (sql, receipt, userId) => {
           )
           SELECT (CASE WHEN count(*) = 0 THEN 'already collected' ELSE '0' END)::int FROM claimed
         `,
-        sql`UPDATE claims.runs SET paid_pages = paid_pages + ${reading?.pages ?? 0}, ocr_cost_usd = ocr_cost_usd + ${cost} WHERE id = (SELECT run_id FROM claims.receipts WHERE id = ${id})`,
+        sql`
+          UPDATE claims.runs r SET paid_pages = paid_pages + ${reading?.pages ?? 0}, ocr_cost_usd = ocr_cost_usd + ${cost},
+            status = CASE WHEN r.status = 'CLOSED' THEN r.status
+              WHEN EXISTS (SELECT 1 FROM claims.receipts x WHERE x.run_id = r.id AND x.read_status = 'READING') THEN 'READING'::claims.run_status
+              ELSE 'NEEDS_REVIEW'::claims.run_status END
+          WHERE r.id = (SELECT run_id FROM claims.receipts WHERE id = ${id})
+        `,
         logAudit(sql, {
           flowId,
           action: read ? 'RECEIPT_READ' : 'RECEIPT_READ_FAILED',

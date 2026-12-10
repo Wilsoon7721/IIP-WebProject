@@ -32,7 +32,12 @@ export const POST = async (_request, { params }) => {
   if (budget.spent + PAGE_COST_USD > budget.cap)
     return Response.json({ error: `This month's paid reading limit of US$${budget.cap.toFixed(2)} is used up. Enter the values by hand, or ask Finance to raise the limit.`, code: 'CAP_REACHED' }, { status: 409 });
 
-  const [claimed] = await sql`UPDATE claims.receipts SET read_status = 'READING', textract_job_id = NULL WHERE id = ${id} AND read_status <> 'READING' RETURNING id`;
+  // Claiming the receipt also holds its run back from clearing until it's read and checked again
+  const [claimed] = await sql`
+    WITH claimed AS (UPDATE claims.receipts SET read_status = 'READING', textract_job_id = NULL WHERE id = ${id} AND read_status <> 'READING' RETURNING id, run_id),
+      held AS (UPDATE claims.runs SET status = 'READING' WHERE id IN (SELECT run_id FROM claimed) AND status <> 'CLOSED')
+    SELECT id FROM claimed
+  `;
   if (!claimed) return Response.json({ id, status: 'READING' }, { status: 202 });
 
   return withAwsSession(sql, user, { type: 'claims.read', prefix: receiptPrefix(id), resource }, async ({ flowId, textract }) => {

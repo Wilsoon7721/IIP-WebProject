@@ -59,18 +59,25 @@ export const POST = async (request, { params }) => {
   const resource = { table: 'claims.receipts', id };
   return withAwsSession(sql, user, { type: 'claims.receipt', prefix: receiptPrefix(id), resource }, async ({ flowId, s3 }) => {
     await s3.send(new PutObjectCommand({ Bucket: storage.bucket, Key: key, Body: upload.body, ContentType: upload.type.mime }));
+    // A new receipt can't land on a closed run, and a cleared run needs checking again
     await sql.transaction([
+      sql`SELECT 1 FROM claims.runs WHERE id = ${runId} FOR UPDATE`,
+      sql`SELECT (CASE WHEN status = 'CLOSED' THEN 'run closed' ELSE '0' END)::int FROM claims.runs WHERE id = ${runId}`,
       sql`
         INSERT INTO claims.receipts (id, run_id, file_name, content_type, size_bytes, storage_key, content_hash, claim_ref, staff_id, file_date, item_name, read_route, read_status, reading, page_count, uploaded_by, upload_flow_id, read_at)
         VALUES (${id}, ${runId}, ${upload.fileName}, ${upload.type.mime}, ${upload.body.length}, ${key}, ${hash}, ${name?.claimRef ?? null}, ${name?.staffId ?? null}, ${name?.date ?? null}, ${name?.item.slice(0, 255) ?? null},
           ${reading ? route : null}, ${reading ? 'READ' : 'PENDING'}, ${reading && JSON.stringify(reading)}::jsonb, ${reading ? pages : null}, ${user.id}, ${flowId}, CASE WHEN ${Boolean(reading)} THEN now() END)
       `,
-      sql`UPDATE claims.runs SET receipt_count = receipt_count + 1 WHERE id = ${runId}`,
+      sql`UPDATE claims.runs SET receipt_count = receipt_count + 1, status = CASE WHEN status = 'CLEARED' THEN 'NEEDS_REVIEW'::claims.run_status ELSE status END WHERE id = ${runId}`,
       logAudit(sql, { flowId, action: 'RECEIPT_UPLOADED', userId: user.id, resource, diff: { file_name: { to: upload.fileName }, read_route: { to: reading ? route : null }, size_bytes: { to: upload.body.length } } }),
       endFlow(sql, flowId, 'succeeded')
     ]);
     return Response.json({ id, readStatus: reading ? 'READ' : 'PENDING', reading }, { status: 201 });
-  }).catch(() => Response.json({ error: "The receipt couldn't be stored. Please try again." }, { status: 502 }));
+  }).catch((error) =>
+    String(error?.message).includes('run closed')
+      ? Response.json({ error: 'This run is closed' }, { status: 409 })
+      : Response.json({ error: "The receipt couldn't be stored. Please try again." }, { status: 502 })
+  );
 };
 
 /** The run and its receipts so far, for picking the form back up after a reload */
