@@ -58,8 +58,7 @@ export const POST = async (request, { params }) => {
   const hash = createHash('sha256').update(upload.body).digest('hex');
   const resource = { table: 'claims.receipts', id };
   return withAwsSession(sql, user, { type: 'claims.receipt', prefix: receiptPrefix(id), resource }, async ({ flowId, s3 }) => {
-    await s3.send(new PutObjectCommand({ Bucket: storage.bucket, Key: key, Body: upload.body, ContentType: upload.type.mime }));
-    // A new receipt can't land on a closed run, and a cleared run needs checking again
+    // The row is saved before the file, so a closed run refuses the receipt before anything reaches S3
     await sql.transaction([
       sql`SELECT 1 FROM claims.runs WHERE id = ${runId} FOR UPDATE`,
       sql`SELECT (CASE WHEN status = 'CLOSED' THEN 'run closed' ELSE '0' END)::int FROM claims.runs WHERE id = ${runId}`,
@@ -68,7 +67,19 @@ export const POST = async (request, { params }) => {
         VALUES (${id}, ${runId}, ${upload.fileName}, ${upload.type.mime}, ${upload.body.length}, ${key}, ${hash}, ${name?.claimRef ?? null}, ${name?.staffId ?? null}, ${name?.date ?? null}, ${name?.item.slice(0, 255) ?? null},
           ${reading ? route : null}, ${reading ? 'READ' : 'PENDING'}, ${reading && JSON.stringify(reading)}::jsonb, ${reading ? pages : null}, ${user.id}, ${flowId}, CASE WHEN ${Boolean(reading)} THEN now() END)
       `,
-      sql`UPDATE claims.runs SET receipt_count = receipt_count + 1, status = CASE WHEN status = 'CLEARED' THEN 'NEEDS_REVIEW'::claims.run_status ELSE status END WHERE id = ${runId}`,
+      sql`UPDATE claims.runs SET receipt_count = receipt_count + 1, status = CASE WHEN status = 'CLEARED' THEN 'NEEDS_REVIEW'::claims.run_status ELSE status END WHERE id = ${runId}`
+    ]);
+    try {
+      await s3.send(new PutObjectCommand({ Bucket: storage.bucket, Key: key, Body: upload.body, ContentType: upload.type.mime }));
+    } catch (error) {
+      await sql.transaction([
+        sql`SELECT 1 FROM claims.runs WHERE id = ${runId} FOR UPDATE`,
+        sql`DELETE FROM claims.receipts WHERE id = ${id}`,
+        sql`UPDATE claims.runs SET receipt_count = receipt_count - 1 WHERE id = ${runId}`
+      ]);
+      throw error;
+    }
+    await sql.transaction([
       logAudit(sql, { flowId, action: 'RECEIPT_UPLOADED', userId: user.id, resource, diff: { file_name: { to: upload.fileName }, read_route: { to: reading ? route : null }, size_bytes: { to: upload.body.length } } }),
       endFlow(sql, flowId, 'succeeded')
     ]);
