@@ -43,7 +43,7 @@ const checkGst = (item, receipt, rule, flag) => {
       if (near && near !== expectedRate)
         flag('GST_AMOUNT_WRONG', 'BLOCKING', { field: 'gst_rate', expected: `${expectedRate}%`, actual: `${near}%`, message: `The GST claimed works out to ${near}%, but the rate on ${receipt.date ?? 'its date'} was ${expectedRate}%.` });
     }
-    if (!receipt.gstNumber) flag('NEEDS_REVIEW', 'INFO', { field: 'gst_number', message: 'No GST registration number was found on the receipt. Input tax needs a valid tax invoice.' });
+    if (!receipt.gstNumber) flag('NEEDS_REVIEW', 'WARNING', { field: 'gst_number', message: 'GST was claimed, but no GST registration number was found on the receipt. Input tax needs a tax invoice from a GST-registered supplier.' });
     if (rule?.treatment === 'PARTLY') flag('NEEDS_REVIEW', 'WARNING', { field: 'gst', actual: money(claimed), message: `Finance marks ${item.claim_code} as partly taxable. ${rule.note ?? ''}`.trim() });
 
     return;
