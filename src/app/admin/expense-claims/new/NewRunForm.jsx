@@ -161,6 +161,11 @@ const NewRunForm = ({ storageReady }) => {
       setTask(SCOPE, null);
       return setStep('pair');
     }
+    // Some uploads failed: stop so they can be retried, or checked without on purpose
+    if (failed) {
+      setTask(SCOPE, { status: 'done', title: `${plural(failed, 'receipt')} for Run #${current.number} weren't uploaded`, detail: 'Retry them or check without them', action: 'Open' });
+      return setStep('upload-failed');
+    }
 
     setTask(SCOPE, { detail: null, title: `Checking Run #${current.number}...` });
     return check(current);
@@ -287,7 +292,7 @@ const NewRunForm = ({ storageReady }) => {
     if (window.location.pathname === HREF) router.push(`/admin/expense-claims/runs/${current.number}`);
   };
 
-  const stepIndex = { add: 0, starting: 0, pair: 1, resuming: 2, reading: 2, checking: 2, unchecked: 2, done: 3 }[step];
+  const stepIndex = { add: 0, starting: 0, pair: 1, resuming: 2, reading: 2, 'upload-failed': 2, checking: 2, unchecked: 2, done: 3 }[step];
 
   return (
     <div className='space-y-6'>
@@ -502,7 +507,7 @@ const NewRunForm = ({ storageReady }) => {
         </p>
       )}
 
-      {run && (step === 'reading' || step === 'checking' || step === 'unchecked') && (
+      {run && ['reading', 'upload-failed', 'checking', 'unchecked'].includes(step) && (
         <section className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
           <h2 className='border-b border-neutral-200 px-4 py-3 text-sm font-semibold text-neutral-900'>
             {step === 'reading' ? `Reading receipts for Run #${run.number}` : step === 'checking' ? `Checking Run #${run.number}...` : `Receipts read for Run #${run.number}`}
@@ -540,6 +545,19 @@ const NewRunForm = ({ storageReady }) => {
             })}
           </ul>
         </section>
+      )}
+
+      {step === 'upload-failed' && (
+        <div className='flex flex-wrap items-center justify-end gap-2'>
+          <p className='mr-auto text-sm text-red-800'>{`${plural(failedUploads.length, 'receipt')} couldn't be uploaded. Checking without them shows their claims as missing a receipt.`}</p>
+          <Button tone='secondary' data-track='expense-claims.check-without' onClick={() => check()}>
+            Check without them
+          </Button>
+          <Button data-track='expense-claims.upload-retry' onClick={readAll}>
+            <RotateCw className='size-4' />
+            Retry failed uploads
+          </Button>
+        </div>
       )}
 
       {step === 'unchecked' && (
