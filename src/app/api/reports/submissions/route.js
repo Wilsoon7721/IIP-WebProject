@@ -38,6 +38,20 @@ export const POST = async (request) => {
   if (uploads.length !== submitted.length) return bad('Upload not found', 404);
   if (new Set(uploads.map((upload) => upload.kind)).size !== uploads.length) return bad('Only one document of each kind can be saved at a time');
 
+  // A repeat of a save that already went through, say after a reload, gets the saved result back
+  if (uploads.every((upload) => upload.document_id)) {
+    const [saved] = await sql`
+      SELECT o.status::text AS status, c.blocking_count, c.info_count, (SELECT count(*)::int FROM reports.exceptions e WHERE e.check_id = c.id AND e.severity = 'BLOCKING' AND e.status = 'OPEN') AS open,
+        (SELECT count(*)::int FROM reports.exceptions e WHERE e.check_id = c.id AND e.status = 'ACCEPTED') AS accepted,
+        (SELECT count(*)::int FROM reports.document_lines l JOIN reports.documents p ON p.id = l.document_id WHERE p.order_id = o.id AND p.kind = 'PO' AND p.superseded_at IS NULL) AS lines
+      FROM reports.orders o LEFT JOIN LATERAL (SELECT * FROM reports.checks WHERE order_id = o.id ORDER BY ran_at DESC LIMIT 1) c ON true
+      WHERE o.po_number = ${poNumber}
+        AND (SELECT count(*) FROM reports.documents d WHERE d.order_id = o.id AND d.superseded_at IS NULL AND d.id = ANY(${uploads.map((upload) => upload.document_id)}::uuid[])) = ${uploads.length}
+    `;
+    if (saved)
+      return Response.json({ poNumber, status: saved.status, checked: saved.blocking_count != null, blocking: saved.blocking_count ?? 0, open: saved.open, info: saved.info_count ?? 0, accepted: saved.accepted, lines: saved.lines });
+  }
+
   for (const upload of uploads) {
     if (upload.document_id) return bad(`${upload.file_name} has already been saved`, 409);
     if (!upload.reading || upload.reading.error) return bad(`${upload.file_name} couldn't be read, so it can't be saved`);
