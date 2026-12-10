@@ -119,6 +119,8 @@ export const restoreTasks = (userId) => {
   emit();
 };
 export const taskOf = (scope) => scopes.get(scope)?.task ?? null;
+/** A scope's task, re-rendering when it changes or is brought back after a reload */
+export const useTask = (scope) => useSyncExternalStore(subscribe, () => taskOf(scope), () => null);
 const forget = (task) => {
   task.forget();
   clearScope(task.scope);

@@ -3,7 +3,7 @@
 import { pairReceipts } from '@/app/admin/expense-claims/modules/files';
 import { needsPaidRead } from '@/app/admin/expense-claims/modules/receipt';
 import { displayDate, money } from '@/app/admin/expense-claims/modules/values';
-import { clearScope, keptRef, keptValue, restoreTasks, setTask, taskOf, useKeptState } from '@/components/BackgroundTasks';
+import { clearScope, keptRef, keptValue, setTask, taskOf, useKeptState, useTask } from '@/components/BackgroundTasks';
 import { closeFlow, openFlow, settleFlow } from '@/components/Clickstream';
 import { Badge } from '@/components/DataTable';
 import { Button } from '@/components/Dialog';
@@ -226,13 +226,12 @@ const NewRunForm = ({ storageReady }) => {
     return finishReading(run, read, pending, failed);
   };
 
-  // After a reload, rebuilds the run from what the server has and waits for any reads still going
+  // After a reload, rebuilds the run once the task bar brings its task back, then waits for any reads still going
+  const resume = useTask(SCOPE)?.resume;
   useEffect(() => {
-    restoreTasks();
-    const resume = taskOf(SCOPE)?.resume;
     if (!resume || keptValue(SCOPE, 'step')) return;
 
-    setStep('reading');
+    setStep('resuming');
     flow.current ??= openFlow('claims.run');
     fetch(`/api/claims/runs/${resume.runId}/receipts`, { headers: headers() })
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error('Run not found'))))
@@ -243,13 +242,14 @@ const NewRunForm = ({ storageReady }) => {
         setReceipts(restored.map((receipt) => receipt.file));
         setStored(Object.fromEntries(restored.filter((receipt) => receipt.status !== 'READING').map((receipt) => [receipt.file.name, receipt])));
         setProgress(Object.fromEntries(restored.map((receipt) => [receipt.file.name, receipt.status === 'READING' ? { stage: 'Reading with Textract...' } : { done: true }])));
+        setStep('reading');
         return finishReading(current, restored.filter((receipt) => receipt.status !== 'READING'), restored.filter((receipt) => receipt.status === 'READING'), 0);
       })
       .catch(() => {
         setStep('add');
         setTask(SCOPE, null);
       });
-  }, []);
+  }, [resume]);
 
   const failedUploads = receipts.filter((file) => progress[file.name]?.error);
 
@@ -283,7 +283,7 @@ const NewRunForm = ({ storageReady }) => {
     if (window.location.pathname === HREF) router.push(`/admin/expense-claims/runs/${current.number}`);
   };
 
-  const stepIndex = { add: 0, starting: 0, pair: 1, reading: 2, checking: 2, unchecked: 2, done: 3 }[step];
+  const stepIndex = { add: 0, starting: 0, pair: 1, resuming: 2, reading: 2, checking: 2, unchecked: 2, done: 3 }[step];
 
   return (
     <div className='space-y-6'>
@@ -486,7 +486,14 @@ const NewRunForm = ({ storageReady }) => {
         </section>
       )}
 
-      {(step === 'reading' || step === 'checking' || step === 'unchecked') && (
+      {step === 'resuming' && (
+        <p className='flex items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white p-6 text-sm text-neutral-600'>
+          <LoaderCircle className='size-4 animate-spin' />
+          Picking the run back up...
+        </p>
+      )}
+
+      {run && (step === 'reading' || step === 'checking' || step === 'unchecked') && (
         <section className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
           <h2 className='border-b border-neutral-200 px-4 py-3 text-sm font-semibold text-neutral-900'>
             {step === 'reading' ? `Reading receipts for Run #${run.number}` : step === 'checking' ? `Checking Run #${run.number}...` : `Receipts read for Run #${run.number}`}
