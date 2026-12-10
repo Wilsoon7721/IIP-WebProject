@@ -265,7 +265,17 @@ export const ReceiptViewer = ({ receipt }) => {
               )
               : (
                 <div className='flex aspect-[1/1.2] items-center justify-center rounded border border-dashed border-neutral-300 text-xs text-neutral-500'>
-                  {pages === 'error' ? "The receipt couldn't be shown." : <LoaderCircle className='size-4 animate-spin' />}
+                  {pages === 'error'
+                    ? (
+                      <span className='flex flex-col items-center gap-2'>
+                        The receipt couldn't be shown.
+                        <Button tone='secondary' data-track='expense-claims.receipt-retry' className='px-2.5 py-1 text-xs' onClick={() => setPages(null)}>
+                          <RotateCcw className='size-3.5' />
+                          Try again
+                        </Button>
+                      </span>
+                    )
+                    : <LoaderCircle className='size-4 animate-spin' />}
                 </div>
               )}
             {Array.isArray(pages) && pages.length > 1 && (
