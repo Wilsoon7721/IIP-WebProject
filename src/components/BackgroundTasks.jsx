@@ -82,7 +82,9 @@ export const setTask = (scope, patch) => {
   const entry = scopeOf(scope);
   if (patch && !entry.task && !patch.status) return;
 
-  entry.task = patch && { ...entry.task, ...patch };
+  // Each start of a task is a new attempt, so a late poll answer from an earlier one is dropped
+  const restarted = patch?.status === 'running' && entry.task?.status !== 'running';
+  entry.task = patch && { ...entry.task, ...patch, ...(restarted && { attempt: (entry.task?.attempt ?? 0) + 1, misses: 0, offline: false }) };
   save();
   emit();
 };
@@ -154,20 +156,29 @@ const BackgroundTasks = ({ userId = null }) => {
   useEffect(() => {
     if (!polled) return;
 
+    let busy = false;
     const timer = setInterval(async () => {
-      for (const [scope, { task }] of scopes) {
-        if (task?.status !== 'running' || !task.poll) continue;
+      if (busy) return;
 
-        const patch = await fetch(task.poll).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-        if (taskOf(scope)?.status !== 'running') continue;
-        // Polling carries on through an outage; the bar says so after a few misses in a row
-        if (!patch) {
-          const misses = (task.misses ?? 0) + 1;
-          setTask(scope, { misses, offline: misses >= MISSES_BEFORE_WARNING });
-          continue;
+      busy = true;
+      try {
+        for (const [scope, { task }] of scopes) {
+          if (task?.status !== 'running' || !task.poll) continue;
+
+          const patch = await fetch(task.poll).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+          const current = taskOf(scope);
+          if (current?.status !== 'running' || current.attempt !== task.attempt) continue;
+          // Polling carries on through an outage; the bar says so after a few misses in a row
+          if (!patch) {
+            const misses = (current.misses ?? 0) + 1;
+            setTask(scope, { misses, offline: misses >= MISSES_BEFORE_WARNING });
+            continue;
+          }
+
+          setTask(scope, { ...patch, misses: 0, offline: false, ...(patch.status !== 'running' && { action: task.doneAction ?? task.action }) });
         }
-
-        setTask(scope, { ...patch, misses: 0, offline: false, ...(patch.status !== 'running' && { action: task.doneAction ?? task.action }) });
+      } finally {
+        busy = false;
       }
     }, POLL_MS);
     return () => clearInterval(timer);
