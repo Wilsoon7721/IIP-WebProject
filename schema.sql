@@ -1,6 +1,7 @@
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE SCHEMA IF NOT EXISTS observatory;
 CREATE SCHEMA IF NOT EXISTS reports;
+CREATE SCHEMA IF NOT EXISTS claims;
 
 --- User & Role Management
 
@@ -242,6 +243,138 @@ CREATE TABLE reports.uploads (
     document_id UUID REFERENCES reports.documents(id) ON DELETE SET NULL
 );
 
+--- Expense Claims
+
+CREATE TYPE claims.run_status AS ENUM ('READING', 'NEEDS_REVIEW', 'CLEARED', 'CLOSED');
+CREATE TYPE claims.read_route AS ENUM ('pdf_text', 'textract');
+CREATE TYPE claims.read_status AS ENUM ('PENDING', 'READING', 'READ', 'FAILED');
+CREATE TYPE claims.flag_type AS ENUM ('NO_RECEIPT', 'NO_CLAIM_ROW', 'STAFF_MISMATCH', 'DATE_MISMATCH', 'AMOUNT_MISMATCH', 'DUPLICATE_RECEIPT', 'NOT_CONVERTED', 'RATE_OFF', 'GST_NOT_APPLICABLE', 'GST_MISSING', 'GST_AMOUNT_WRONG', 'FILENAME_UNREADABLE', 'NEEDS_REVIEW');
+CREATE TYPE claims.flag_severity AS ENUM ('BLOCKING', 'WARNING', 'INFO');
+CREATE TYPE claims.flag_status AS ENUM ('OPEN', 'ACCEPTED', 'IGNORED');
+CREATE TYPE claims.gst_treatment AS ENUM ('STANDARD', 'ZERO_RATED', 'EXEMPT', 'OUT_OF_SCOPE', 'PARTLY');
+
+CREATE SEQUENCE claims.run_number;
+
+CREATE TABLE claims.runs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    number INTEGER UNIQUE NOT NULL DEFAULT nextval('claims.run_number'),
+    status claims.run_status NOT NULL DEFAULT 'READING',
+    created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    report_file_name VARCHAR(255) NOT NULL,
+    report_storage_key VARCHAR(255),
+    claim_count INTEGER NOT NULL DEFAULT 0,
+    receipt_count INTEGER NOT NULL DEFAULT 0,
+    paid_pages INTEGER NOT NULL DEFAULT 0,
+    ocr_cost_usd NUMERIC(10, 4) NOT NULL DEFAULT 0,
+    started_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    checked_at TIMESTAMP WITH TIME ZONE,
+    closed_at TIMESTAMP WITH TIME ZONE,
+    closed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE claims.claim_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    run_id UUID NOT NULL REFERENCES claims.runs(id) ON DELETE CASCADE,
+    row_number INTEGER NOT NULL,
+    staff_id VARCHAR(50),
+    staff_name VARCHAR(255),
+    claim_name VARCHAR(255),
+    claim_code VARCHAR(50),
+    claim_ref VARCHAR(100),
+    receipt_date DATE,
+    approval_date DATE,
+    amount NUMERIC(14, 2),
+    gst_amount NUMERIC(14, 2),
+    attachment_name VARCHAR(255),
+    UNIQUE (run_id, row_number)
+);
+
+CREATE TABLE claims.receipts (
+    id UUID PRIMARY KEY,
+    run_id UUID NOT NULL REFERENCES claims.runs(id) ON DELETE CASCADE,
+    file_name VARCHAR(255) NOT NULL,
+    content_type VARCHAR(100) NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    storage_key VARCHAR(255) UNIQUE NOT NULL,
+    content_hash CHAR(64) NOT NULL,
+    claim_ref VARCHAR(100),
+    staff_id VARCHAR(50),
+    file_date DATE,
+    item_name VARCHAR(255),
+    read_route claims.read_route,
+    read_status claims.read_status NOT NULL DEFAULT 'PENDING',
+    reading JSONB,
+    corrections JSONB,
+    page_count INTEGER,
+    ocr_cost_usd NUMERIC(10, 4) NOT NULL DEFAULT 0,
+    claim_item_id UUID REFERENCES claims.claim_items(id) ON DELETE SET NULL,
+    uploaded_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    uploaded_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    upload_flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    read_flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    textract_job_id VARCHAR(64),
+    read_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE claims.checks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    run_id UUID NOT NULL REFERENCES claims.runs(id) ON DELETE CASCADE,
+    flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    run_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    ran_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    blocking_count INTEGER NOT NULL DEFAULT 0,
+    warning_count INTEGER NOT NULL DEFAULT 0,
+    info_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE claims.flags (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    check_id UUID NOT NULL REFERENCES claims.checks(id) ON DELETE CASCADE,
+    run_id UUID NOT NULL REFERENCES claims.runs(id) ON DELETE CASCADE,
+    claim_item_id UUID REFERENCES claims.claim_items(id) ON DELETE SET NULL,
+    receipt_id UUID REFERENCES claims.receipts(id) ON DELETE SET NULL,
+    claim_ref VARCHAR(100),
+    type claims.flag_type NOT NULL,
+    severity claims.flag_severity NOT NULL,
+    field VARCHAR(50),
+    expected TEXT,
+    actual TEXT,
+    message TEXT NOT NULL,
+    status claims.flag_status NOT NULL DEFAULT 'OPEN',
+    resolution_note TEXT,
+    resolved_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE claims.gst_rules (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    claim_code VARCHAR(50),
+    vendor_pattern VARCHAR(255),
+    treatment claims.gst_treatment NOT NULL,
+    note TEXT,
+    updated_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CHECK (claim_code IS NOT NULL OR vendor_pattern IS NOT NULL)
+);
+
+CREATE TABLE claims.settings (
+    key VARCHAR(50) PRIMARY KEY,
+    value NUMERIC(12, 4) NOT NULL,
+    updated_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE claims.fx_rates (
+    rate_date DATE NOT NULL,
+    currency CHAR(3) NOT NULL,
+    sgd_per_unit NUMERIC(14, 6) NOT NULL,
+    source VARCHAR(50) NOT NULL,
+    fetched_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (rate_date, currency)
+);
+
 --- Indexes
 
 -- User & Role Management
@@ -274,6 +407,18 @@ CREATE INDEX idx_checks_order ON reports.checks(order_id, ran_at DESC);
 CREATE INDEX idx_exceptions_order_status ON reports.exceptions(order_id, status);
 CREATE INDEX idx_exceptions_check ON reports.exceptions(check_id);
 
+-- Expense Claims
+CREATE INDEX idx_runs_status ON claims.runs(status, started_at DESC);
+CREATE INDEX idx_claim_items_run ON claims.claim_items(run_id, row_number);
+CREATE INDEX idx_claim_items_ref ON claims.claim_items(claim_ref);
+CREATE INDEX idx_receipts_run ON claims.receipts(run_id);
+CREATE INDEX idx_receipts_hash ON claims.receipts(content_hash);
+CREATE INDEX idx_claim_checks_run ON claims.checks(run_id, ran_at DESC);
+CREATE INDEX idx_flags_run_status ON claims.flags(run_id, status);
+CREATE INDEX idx_flags_check ON claims.flags(check_id);
+CREATE INDEX idx_flags_claim_ref ON claims.flags(claim_ref);
+CREATE UNIQUE INDEX idx_gst_rules_match ON claims.gst_rules(upper(COALESCE(claim_code, '')), lower(COALESCE(vendor_pattern, '')));
+
 --- Permissions
 
 INSERT INTO auth.permissions (action_name, description) VALUES
@@ -296,5 +441,17 @@ INSERT INTO auth.permissions (action_name, description) VALUES
     ('permissions.write', 'Register, edit and delete permissions'),
     ('reports.read', 'View exception reports and their orders'),
     ('reports.review', 'Upload order documents and run checks'),
-    ('reports.approve', 'Accept exceptions and clear orders for the ERP')
+    ('reports.approve', 'Accept exceptions and clear orders for the ERP'),
+    ('claims.read', 'View expense claim runs, flags and receipts'),
+    ('claims.review', 'Start expense claim runs and confirm values read from receipts'),
+    ('claims.approve', 'Accept claim flags, close runs and edit GST rules')
 ON CONFLICT (action_name) DO NOTHING;
+
+--- Expense Claims defaults (starting points for Finance to review)
+
+INSERT INTO claims.settings (key, value) VALUES ('fx_tolerance_pct', 3), ('ocr_monthly_cap_usd', 10) ON CONFLICT (key) DO NOTHING;
+INSERT INTO claims.gst_rules (claim_code, treatment, note) VALUES
+    ('AITIK', 'ZERO_RATED', 'International flights are zero-rated, so no GST should be claimed'),
+    ('TAXI', 'PARTLY', 'GST may apply to the booking fee but not the fare'),
+    ('PUBTPT', 'PARTLY', 'Check whether the operator charged GST')
+ON CONFLICT DO NOTHING;

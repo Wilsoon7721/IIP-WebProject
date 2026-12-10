@@ -1,5 +1,5 @@
-/** Renders rows as a table from `sm` up and as stacked cards on phones. */
-const DataTable = ({ columns, rows, rowKey, empty }) => {
+/** Rows as a table from `sm` up and as cards on phones; `rowClassName` styles each row, such as `relative` for a link that covers it */
+const DataTable = ({ columns, rows, rowKey, empty, rowClassName = '' }) => {
   if (rows.length === 0) return <div className='rounded-xl border border-dashed border-neutral-300 bg-white px-6 py-12 text-center text-sm text-neutral-500'>{empty}</div>;
 
   return (
@@ -17,7 +17,7 @@ const DataTable = ({ columns, rows, rowKey, empty }) => {
           </thead>
           <tbody className='divide-y divide-neutral-100'>
             {rows.map((row) => (
-              <tr key={rowKey(row)} className='hover:bg-neutral-50'>
+              <tr key={rowKey(row)} className={`hover:bg-neutral-50 ${rowClassName}`}>
                 {columns.map((column) => (
                   <td key={column.label} className={`px-4 py-3 align-top text-neutral-700 ${column.className ?? ''}`}>
                     {column.render(row)}
@@ -31,7 +31,7 @@ const DataTable = ({ columns, rows, rowKey, empty }) => {
 
       <ul className='divide-y divide-neutral-100 sm:hidden'>
         {rows.map((row) => (
-          <li key={rowKey(row)} className='space-y-2 px-4 py-3 text-sm'>
+          <li key={rowKey(row)} className={`space-y-2 px-4 py-3 text-sm ${rowClassName}`}>
             {columns.map((column, index) => (
               <div key={column.label} className={index === 0 ? 'font-medium text-neutral-900' : 'flex items-start justify-between gap-4'}>
                 {index > 0 && <span className='shrink-0 text-xs text-neutral-500'>{column.label}</span>}
@@ -60,14 +60,14 @@ export const DataTableSkeleton = ({ rows = 5 }) => {
   );
 };
 
-export const Badge = ({ children, tone = 'neutral' }) => {
+export const Badge = ({ children, tone = 'neutral', className }) => {
   const tones = {
     neutral: 'bg-neutral-100 text-neutral-700 ring-neutral-200',
     brand: 'bg-brand-50 text-brand-700 ring-brand-200',
     warning: 'bg-amber-50 text-amber-800 ring-amber-200',
     danger: 'bg-red-50 text-red-700 ring-red-200'
   };
-  return <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${tones[tone]}`}>{children}</span>;
+  return <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${tones[tone]} ${className ?? ''}`}>{children}</span>;
 };
 
 export const BadgeList = ({ items, empty = '—', highlightFirst = false }) => {

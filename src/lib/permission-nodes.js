@@ -21,7 +21,10 @@ export const PERMISSIONS = {
   'observatory.clickstream': 'View the page views and clicks recorded inside flows',
   'reports.read': 'View exception reports and their orders',
   'reports.review': 'Upload order documents and run checks',
-  'reports.approve': 'Accept exceptions and clear orders for the ERP'
+  'reports.approve': 'Accept exceptions and clear orders for the ERP',
+  'claims.read': 'View expense claim runs, flags and receipts',
+  'claims.review': 'Start expense claim runs and confirm values read from receipts',
+  'claims.approve': 'Accept claim flags, close runs and edit GST rules'
 };
 
 /** `a.b.*` grants `a.b` and everything under it, and `*` grants every node. */

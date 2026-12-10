@@ -1,0 +1,135 @@
+import { UUID } from '@/app/admin/expense-claims/modules/aws';
+import { carryOver, checkRun } from '@/app/admin/expense-claims/modules/engine';
+import { pairReceipts } from '@/app/admin/expense-claims/modules/files';
+import { valuesOf } from '@/app/admin/expense-claims/modules/receipt';
+import { logAudit, startFlow } from '@/lib/audit';
+import { deny, getUser, hasPermission } from '@/lib/permissions';
+import { neon } from '@neondatabase/serverless';
+import { randomUUID } from 'node:crypto';
+
+const SOURCE = 'frankfurter (ECB)';
+const API = 'https://api.frankfurter.dev/v1';
+
+/** SGD per unit for each date and currency, cached in claims.fx_rates; missing rates are left out */
+const ratesFor = async (sql, wanted) => {
+  const keys = [...new Set(wanted.filter(({ date, currency }) => date && currency && currency !== 'SGD').map(({ date, currency }) => `${date}|${currency}`))];
+  if (!keys.length) return {};
+
+  const cached = await sql`SELECT to_char(rate_date, 'YYYY-MM-DD') AS date, currency, sgd_per_unit::float AS rate FROM claims.fx_rates WHERE (to_char(rate_date, 'YYYY-MM-DD') || '|' || currency) = ANY(${keys})`;
+  const rates = Object.fromEntries(cached.map(({ date, currency, rate }) => [`${date}|${currency}`, rate]));
+
+  for (const key of keys.filter((item) => !(item in rates))) {
+    const [date, currency] = key.split('|');
+    const response = await fetch(`${API}/${date}?base=${currency}&symbols=SGD`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+    const rate = (await response?.json().catch(() => null))?.rates?.SGD;
+    if (!response?.ok || typeof rate !== 'number') continue;
+
+    rates[key] = rate;
+    await sql`INSERT INTO claims.fx_rates (rate_date, currency, sgd_per_unit, source) VALUES (${date}, ${currency}, ${rate}, ${SOURCE}) ON CONFLICT DO NOTHING`;
+  }
+  return rates;
+};
+
+const FIELD_IDS = ['total', 'date', 'currency', 'gst'];
+const CHECKS = {
+  total: (value) => /^\d{1,9}(\.\d{1,2})?$/.test(value),
+  gst: (value) => /^\d{1,9}(\.\d{1,2})?$/.test(value),
+  date: (value) => /^20\d{2}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)),
+  currency: (value) => /^[A-Z]{3}$/.test(value)
+};
+
+/** Corrections in the request, kept only for known receipts and valid values */
+const cleanCorrections = (input, receiptIds) => {
+  if (!input || typeof input !== 'object') return {};
+
+  return Object.fromEntries(
+    Object.entries(input)
+      .filter(([id]) => receiptIds.includes(id))
+      .map(([id, values]) => [id, Object.fromEntries(FIELD_IDS.map((field) => [field, String(values?.[field] ?? '').trim().replaceAll(',', '')]).filter(([field, value]) => value && CHECKS[field](value)))])
+  );
+};
+
+/** Pairs, checks and saves a run in one transaction; returns the counts */
+const runCheck = async (sql, user, runId, corrections = {}) => {
+  const [items, receipts, rules, [settings], earlier] = await Promise.all([
+    sql`SELECT id, staff_id, claim_name, claim_code, claim_ref, to_char(receipt_date, 'YYYY-MM-DD') AS receipt_date, amount::float, gst_amount::float, attachment_name FROM claims.claim_items WHERE run_id = ${runId} ORDER BY row_number`,
+    sql`SELECT id, file_name, content_hash, claim_ref, staff_id, to_char(file_date, 'YYYY-MM-DD') AS file_date, item_name, read_status, reading, corrections FROM claims.receipts WHERE run_id = ${runId} ORDER BY uploaded_at`,
+    sql`SELECT claim_code, vendor_pattern, treatment::text, note FROM claims.gst_rules`,
+    sql`SELECT COALESCE((SELECT value::float FROM claims.settings WHERE key = 'fx_tolerance_pct'), 3) AS tolerance`,
+    sql`SELECT r.file_name, r.content_hash, r.claim_ref, r.reading, r.corrections, run.number AS run_number FROM claims.receipts r JOIN claims.runs run ON run.id = r.run_id WHERE r.run_id <> ${runId} AND r.uploaded_at > now() - interval '400 days'`
+  ]);
+
+  const merged = receipts.map((receipt) => ({ ...receipt, corrections: { ...receipt.corrections, ...corrections[receipt.id] } }));
+  const unanswered = merged.flatMap((receipt) => (receipt.reading?.fields ?? []).filter((field) => field.route !== 'accept' && !(field.id in receipt.corrections)).map((field) => `${receipt.file_name}: ${field.label}`));
+  const unread = merged.filter((receipt) => !receipt.reading && !receipt.corrections.total);
+  if (unanswered.length || unread.length) return { error: `Check every flagged value first (${[...unanswered, ...unread.map((receipt) => `${receipt.file_name}: Total paid`)].slice(0, 3).join('; ')}).` };
+
+  const { pairs } = pairReceipts(
+    items.map((item) => ({ key: item.id, claimRef: item.claim_ref, receiptDate: item.receipt_date, claimName: item.claim_name, attachmentName: item.attachment_name })),
+    merged.map((receipt) => ({ key: receipt.id, fileName: receipt.file_name }))
+  );
+  const checked = merged.map((receipt) => ({ ...receipt, ...valuesOf(receipt.reading, receipt.corrections), claim_item_id: pairs.get(receipt.id) ?? null }));
+  const rates = await ratesFor(sql, checked.map((receipt) => ({ date: receipt.date ?? receipt.file_date, currency: receipt.currency })));
+  const history = earlier.map((receipt) => ({ ...receipt, ...valuesOf(receipt.reading, receipt.corrections ?? {}) }));
+  const found = checkRun({ items, receipts: checked, rules, tolerancePct: settings.tolerance, rates, earlier: history });
+
+  const refs = [...new Set(found.map((flag) => flag.claim_ref).filter(Boolean))];
+  const previous = await sql`SELECT claim_ref, type::text, field, expected, actual, status::text, resolution_note, resolved_by, resolved_at FROM claims.flags WHERE status <> 'OPEN' AND claim_ref = ANY(${refs})`;
+  const flags = carryOver(found, previous);
+  const open = flags.filter((flag) => flag.status === 'OPEN');
+  const count = (severity, list = open) => list.filter((flag) => flag.severity === severity).length;
+  const status = open.some((flag) => flag.severity !== 'INFO') ? 'NEEDS_REVIEW' : 'CLEARED';
+
+  const checkId = randomUUID();
+  const flow = startFlow(sql, 'claims.check', { userId: user.id, parentFlowId: user.parent_flow_id ?? null, status: 'succeeded' });
+  const resource = { table: 'claims.runs', id: runId };
+  const updates = checked.map((receipt) => ({ id: receipt.id, claim_item_id: receipt.claim_item_id, corrections: receipt.corrections }));
+  await sql.transaction([
+    flow.query,
+    sql`UPDATE claims.receipts r SET claim_item_id = x.claim_item_id, corrections = x.corrections FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb) AS x(id uuid, claim_item_id uuid, corrections jsonb) WHERE r.id = x.id`,
+    sql`INSERT INTO claims.checks (id, run_id, flow_id, run_by, blocking_count, warning_count, info_count) VALUES (${checkId}, ${runId}, ${flow.id}, ${user.id}, ${count('BLOCKING', flags)}, ${count('WARNING', flags)}, ${count('INFO', flags)})`,
+    sql`
+      INSERT INTO claims.flags (check_id, run_id, claim_item_id, receipt_id, claim_ref, type, severity, field, expected, actual, message, status, resolution_note, resolved_by, resolved_at)
+      SELECT ${checkId}, ${runId}, x.claim_item_id, x.receipt_id, x.claim_ref, x.type::claims.flag_type, x.severity::claims.flag_severity, x.field, x.expected, x.actual, x.message, x.status::claims.flag_status, x.resolution_note, x.resolved_by, x.resolved_at
+      FROM jsonb_to_recordset(${
+      JSON.stringify(flags)
+    }::jsonb) AS x(claim_item_id uuid, receipt_id uuid, claim_ref text, type text, severity text, field text, expected text, actual text, message text, status text, resolution_note text, resolved_by uuid, resolved_at timestamptz)
+    `,
+    sql`UPDATE claims.runs SET status = ${status}, checked_at = now() WHERE id = ${runId}`,
+    logAudit(sql, {
+      flowId: flow.id,
+      action: 'CLAIM_CHECK_RUN',
+      userId: user.id,
+      resource,
+      diff: {
+        status: { to: status },
+        blocking: { to: count('BLOCKING') },
+        warnings: { to: count('WARNING') },
+        info: { to: count('INFO') },
+        carried_over: { to: flags.length - open.length },
+        corrected_values: { to: Object.values(corrections).reduce((sum, values) => sum + Object.keys(values).length, 0) }
+      }
+    })
+  ]);
+  return { status, checked: items.length, receipts: receipts.length, blocking: count('BLOCKING'), warnings: count('WARNING'), info: count('INFO'), accepted: flags.length - open.length };
+};
+
+/** Saves the reviewer's corrections and checks the run */
+export const POST = async (request, { params }) => {
+  const { id } = await params;
+  if (!UUID.test(id)) return Response.json({ error: 'Run not found' }, { status: 404 });
+
+  const user = await getUser();
+  if (!hasPermission(user, 'claims.review')) return deny(user, { type: 'claims.check', permission: 'claims.review', resource: { table: 'claims.runs', id } });
+
+  const sql = neon(process.env.DATABASE_URL);
+  const [run] = await sql`SELECT status, ARRAY(SELECT r.id::text FROM claims.receipts r WHERE r.run_id = ${id}) AS receipt_ids FROM claims.runs WHERE id = ${id}`;
+  if (!run) return Response.json({ error: 'Run not found' }, { status: 404 });
+  if (run.status === 'CLOSED') return Response.json({ error: 'This run is closed' }, { status: 409 });
+
+  const body = await request.json().catch(() => null);
+  const result = await runCheck(sql, user, id, cleanCorrections(body?.corrections, run.receipt_ids));
+  if (result.error) return Response.json({ error: result.error }, { status: 422 });
+
+  return Response.json(result);
+};

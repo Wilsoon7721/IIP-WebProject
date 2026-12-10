@@ -203,7 +203,8 @@ export const useSubmit = (onDone) => {
     router.refresh();
     if (!closeAfter) {
       setStatus('idle');
-      return onDone(data);
+      onDone(data);
+      return true;
     }
 
     setStatus('saved');
@@ -211,6 +212,7 @@ export const useSubmit = (onDone) => {
       setStatus('idle');
       onDone(data);
     }, closeAfter);
+    return true;
   };
 
   return {
