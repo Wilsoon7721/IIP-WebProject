@@ -331,6 +331,12 @@ const OrderTally = async ({ params }) => {
           corrected: correctionOf(line.id, exception.field)
         }))
       : [];
+  const arithmetic = readings.flatMap((upload) => {
+    const kind = documents.find((document) => document.id === upload.document_id)?.kind;
+    return (upload.fields ?? []).filter((field) => field.key === 'amount' && field.reason).map((field) =>
+      `The ${DOCUMENT_NAMES[kind] ?? 'document'} ${field.label.replace(/^Line/, 'line').replace(/^Contract total/, 'total')} reads ${field.read}. ${field.reason}.`
+    );
+  });
   const assumed = lines.reduce((count, line) => count + ['quantity', 'unit_price'].filter((field) => doubtOf(line, field)?.read && !correctionOf(line.id, field)).length, 0);
 
   const documentsPage = `/admin/exception-reports/${encodeURIComponent(order.po_number)}/documents`;
@@ -402,6 +408,11 @@ const OrderTally = async ({ params }) => {
                 {assumed > 0 && `${assumed} ${assumed === 1 ? 'value' : 'values'} Textract was unsure of ${assumed === 1 ? 'was' : 'were'} taken as read; any that change the result are shown on their exception. `}
                 Checked {timeFormat.format(order.ran_at)} by <ActorName name={order.runner_name} id={order.run_by} />.
               </p>
+              {arithmetic.length > 0 && (
+                <ul className='mt-2 space-y-0.5 text-amber-800'>
+                  {arithmetic.map((note) => <li key={note}>{note}</li>)}
+                </ul>
+              )}
             </div>
           </div>
         )
