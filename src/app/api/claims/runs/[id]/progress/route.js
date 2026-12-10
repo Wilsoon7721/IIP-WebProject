@@ -25,7 +25,13 @@ export const GET = async (_request, { params }) => {
     receipts.map(async (receipt) => {
       if (receipt.status !== 'READING' || !receipt.textract_job_id || !storage.configured || (notifications.configured && !receipt.overdue)) return receipt;
 
-      const result = await collectExpense(sql, receipt, user.id).catch(() => failExpense(sql, receipt.id, receipt.textract_job_id).then(() => ({ status: 'FAILED' })));
+      // A failure only counts if it ended this job; a newer job keeps the receipt reading
+      const result = await collectExpense(sql, receipt, user.id).catch(async () => {
+        if (await failExpense(sql, receipt.id, receipt.textract_job_id)) return { status: 'FAILED' };
+
+        const [current] = await sql`SELECT read_status::text AS status, reading FROM claims.receipts WHERE id = ${receipt.id}`;
+        return current ?? { status: 'FAILED' };
+      });
       return { ...receipt, status: result.status, reading: result.reading ?? receipt.reading };
     })
   );

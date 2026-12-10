@@ -50,6 +50,28 @@ const parseExpense = (result, { fileDate = null } = {}) => {
   };
 };
 
+/** Locks a receipt's run; every path that changes receipts takes this lock first, as the check does, so none can deadlock */
+export const lockRunOf = (sql, receiptId) => sql`SELECT 1 FROM claims.runs WHERE id = (SELECT run_id FROM claims.receipts WHERE id = ${receiptId}) FOR UPDATE`;
+
+/** Ends a read of job `jobId` as `to`, and lets the run leave READING if no other receipt is being read; false if a newer job has the receipt */
+export const settleRead = async (sql, id, { to, jobId }) => {
+  const [, [row]] = await sql.transaction([
+    lockRunOf(sql, id),
+    sql`
+      WITH settled AS (
+        UPDATE claims.receipts SET read_status = ${to}::claims.read_status
+        WHERE id = ${id} AND read_status = 'READING' AND textract_job_id IS NOT DISTINCT FROM ${jobId ?? null} RETURNING run_id
+      ), released AS (
+        UPDATE claims.runs r SET status = CASE WHEN EXISTS (SELECT 1 FROM claims.receipts x WHERE x.run_id = r.id AND x.read_status = 'READING' AND x.id <> ${id})
+          THEN 'READING'::claims.run_status ELSE 'NEEDS_REVIEW'::claims.run_status END
+        WHERE r.id IN (SELECT run_id FROM settled) AND r.status = 'READING'
+      )
+      SELECT count(*)::int AS settled FROM settled
+    `
+  ]);
+  return row.settled > 0;
+};
+
 /** Saves a finished expense job's reading once, from the webhook or a poll */
 export const collectExpense = async (sql, receipt, userId) => {
   const { id } = receipt;
@@ -70,6 +92,7 @@ export const collectExpense = async (sql, receipt, userId) => {
     // The reading, the run's paid totals and the audit commit together, and only for the collector that claims the receipt
     await sql
       .transaction([
+        lockRunOf(sql, id),
         sql`
           WITH claimed AS (
             UPDATE claims.receipts SET read_status = ${read ? 'READ' : 'FAILED'}, read_route = CASE WHEN ${read} THEN 'textract'::claims.read_route ELSE read_route END,
@@ -103,5 +126,5 @@ export const collectExpense = async (sql, receipt, userId) => {
   });
 };
 
-/** Marks a job failed when its result couldn't be fetched, unless a newer job has taken the receipt */
-export const failExpense = (sql, id, jobId) => sql`UPDATE claims.receipts SET read_status = 'FAILED' WHERE id = ${id} AND read_status = 'READING' AND textract_job_id = ${jobId}`;
+/** Marks a job failed when its result couldn't be fetched; false if a newer job has taken the receipt */
+export const failExpense = (sql, id, jobId) => settleRead(sql, id, { to: 'FAILED', jobId });

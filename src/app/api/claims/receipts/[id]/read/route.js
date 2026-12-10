@@ -1,5 +1,5 @@
 import { notifications, PAGE_COST_USD, receiptPrefix, storage, UUID, withAwsSession } from '@/app/admin/expense-claims/modules/aws';
-import { collectExpense, failExpense } from '@/app/admin/expense-claims/modules/expense';
+import { collectExpense, failExpense, lockRunOf, settleRead } from '@/app/admin/expense-claims/modules/expense';
 import { logAudit } from '@/lib/audit';
 import { deny, getUser, hasPermission } from '@/lib/permissions';
 import { StartExpenseAnalysisCommand } from '@aws-sdk/client-textract';
@@ -33,11 +33,14 @@ export const POST = async (_request, { params }) => {
     return Response.json({ error: `This month's paid reading limit of US$${budget.cap.toFixed(2)} is used up. Enter the values by hand, or ask Finance to raise the limit.`, code: 'CAP_REACHED' }, { status: 409 });
 
   // Claiming the receipt also holds its run back from clearing until it's read and checked again
-  const [claimed] = await sql`
-    WITH claimed AS (UPDATE claims.receipts SET read_status = 'READING', textract_job_id = NULL WHERE id = ${id} AND read_status <> 'READING' RETURNING id, run_id),
-      held AS (UPDATE claims.runs SET status = 'READING' WHERE id IN (SELECT run_id FROM claimed) AND status <> 'CLOSED')
-    SELECT id FROM claimed
-  `;
+  const [, [claimed]] = await sql.transaction([
+    lockRunOf(sql, id),
+    sql`
+      WITH claimed AS (UPDATE claims.receipts SET read_status = 'READING', textract_job_id = NULL WHERE id = ${id} AND read_status <> 'READING' RETURNING id, run_id),
+        held AS (UPDATE claims.runs SET status = 'READING' WHERE id IN (SELECT run_id FROM claimed) AND status <> 'CLOSED')
+      SELECT id FROM claimed
+    `
+  ]);
   if (!claimed) return Response.json({ id, status: 'READING' }, { status: 202 });
 
   return withAwsSession(sql, user, { type: 'claims.read', prefix: receiptPrefix(id), resource }, async ({ flowId, textract }) => {
@@ -55,7 +58,7 @@ export const POST = async (_request, { params }) => {
     ]);
     return Response.json({ id, status: 'READING' }, { status: 202 });
   }).catch(async (error) => {
-    await sql`UPDATE claims.receipts SET read_status = ${receipt.read_status}::claims.read_status WHERE id = ${id} AND read_status = 'READING'`;
+    await settleRead(sql, id, { to: receipt.read_status, jobId: null });
     const unreadable = ['UnsupportedDocumentException', 'BadDocumentException', 'DocumentTooLargeException'].includes(error?.name);
     return Response.json({ error: unreadable ? "Textract can't read this file. Enter the values by hand." : "Textract couldn't read this receipt. Please try again." }, { status: unreadable ? 422 : 502 });
   });
@@ -96,7 +99,8 @@ export const GET = async (request, { params }) => {
   return collectExpense(sql, receipt, user.id)
     .then((result) => answer({ ...result, route: result.status === 'READ' ? 'textract' : receipt.read_route }))
     .catch(async () => {
-      await failExpense(sql, id, receipt.textract_job_id);
-      return Response.json({ id, status: 'FAILED', error: "Textract couldn't read this receipt. Please try again." }, { status: 502 });
+      if (await failExpense(sql, id, receipt.textract_job_id)) return Response.json({ id, status: 'FAILED', error: "Textract couldn't read this receipt. Please try again." }, { status: 502 });
+
+      return answer({ id, status: 'READING' });
     });
 };
