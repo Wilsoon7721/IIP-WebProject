@@ -96,7 +96,14 @@ export const checkRun = ({ items, receipts, rules, tolerancePct, rates, earlier 
           actual: money(claimed),
           message: `At ${rate.toFixed(4)} SGD per ${receipt.currency} on ${date}, ${money(receipt.total, receipt.currency)} is about ${money(converted)}. The claim is more than ${tolerancePct}% away.`
         });
-      else if (!converted) flag('NEEDS_REVIEW', 'WARNING', { field: 'amount', actual: money(claimed), message: `No ${receipt.currency} exchange rate was found for ${date ?? 'the receipt date'} to check the conversion.` });
+      // The foreign total and rate date are kept as evidence, so a decision on this flag lapses if either changes
+      else if (!converted)
+        flag('NEEDS_REVIEW', 'WARNING', {
+          field: 'amount',
+          expected: `${money(receipt.total, receipt.currency)} on ${date ?? 'an unknown date'}`,
+          actual: money(claimed),
+          message: `No ${receipt.currency} exchange rate was found for ${date ?? 'the receipt date'} to check the conversion.`
+        });
     } else if (Math.abs(claimed - receipt.total) > CENT)
       flag('AMOUNT_MISMATCH', claimed > receipt.total ? 'BLOCKING' : 'WARNING', {
         field: 'amount',
