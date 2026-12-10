@@ -35,7 +35,7 @@ const compareQuantity = (expectedLine, actualLine) => {
   return { equal: expected === actual, compatible: true, change: expected ? ((actual - expected) / expected) * 100 : Infinity };
 };
 const quantity = (line) => (number(line.quantity) == null ? 'Unreadable' : `${number(line.quantity)} ${shownUnit(line.unit)}`);
-const price = (line, currency) => (number(line.unit_price) == null ? 'Unreadable' : `${line.currency ?? currency ?? ''} ${number(line.unit_price).toFixed(2)}`.trim());
+const price = (line, currency) => (number(line.unit_price) == null ? 'Unreadable' : `${line.currency ?? currency ?? ''} ${number(line.unit_price).toFixed(4).replace(/(\.\d{2}\d*?)0+$/, '$1')}`.trim());
 const describe = (line) => line.stock_code ?? [line.grade, line.gsm && `${number(line.gsm)}GSM`, line.width_mm && `${number(line.width_mm)} x ${number(line.length_mm)} mm`].filter(Boolean).join(' ');
 const month = (value) => (value ? new Date(value).toLocaleString('en-SG', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : null);
 const sameMonth = (a, b) => String(a).slice(0, 7) === String(b).slice(0, 7);
