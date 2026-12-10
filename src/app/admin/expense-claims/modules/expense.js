@@ -74,7 +74,7 @@ export const collectExpense = async (sql, receipt, userId) => {
           WITH claimed AS (
             UPDATE claims.receipts SET read_status = ${read ? 'READ' : 'FAILED'}, read_route = CASE WHEN ${read} THEN 'textract'::claims.read_route ELSE read_route END,
               reading = COALESCE(${reading && JSON.stringify(reading)}::jsonb, reading), page_count = COALESCE(${reading?.pages ?? null}, page_count), ocr_cost_usd = ocr_cost_usd + ${cost}, read_at = now()
-            WHERE id = ${id} AND read_status = 'READING' RETURNING id
+            WHERE id = ${id} AND read_status = 'READING' AND textract_job_id = ${receipt.textract_job_id} RETURNING id
           )
           SELECT (CASE WHEN count(*) = 0 THEN 'already collected' ELSE '0' END)::int FROM claimed
         `,
@@ -97,5 +97,5 @@ export const collectExpense = async (sql, receipt, userId) => {
   });
 };
 
-/** Marks a job failed when its result couldn't be fetched */
-export const failExpense = (sql, id) => sql`UPDATE claims.receipts SET read_status = 'FAILED' WHERE id = ${id} AND read_status = 'READING'`;
+/** Marks a job failed when its result couldn't be fetched, unless a newer job has taken the receipt */
+export const failExpense = (sql, id, jobId) => sql`UPDATE claims.receipts SET read_status = 'FAILED' WHERE id = ${id} AND read_status = 'READING' AND textract_job_id = ${jobId}`;

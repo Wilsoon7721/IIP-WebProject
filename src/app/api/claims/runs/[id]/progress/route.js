@@ -25,7 +25,7 @@ export const GET = async (_request, { params }) => {
     receipts.map(async (receipt) => {
       if (receipt.status !== 'READING' || !receipt.textract_job_id || !storage.configured || (notifications.configured && !receipt.overdue)) return receipt;
 
-      const result = await collectExpense(sql, receipt, user.id).catch(() => failExpense(sql, receipt.id).then(() => ({ status: 'FAILED' })));
+      const result = await collectExpense(sql, receipt, user.id).catch(() => failExpense(sql, receipt.id, receipt.textract_job_id).then(() => ({ status: 'FAILED' })));
       return { ...receipt, status: result.status, reading: result.reading ?? receipt.reading };
     })
   );
