@@ -34,8 +34,8 @@ const compareQuantity = (expectedLine, actualLine) => {
 
   return { equal: expected === actual, compatible: true, change: expected ? ((actual - expected) / expected) * 100 : Infinity };
 };
-const quantity = (line) => `${number(line.quantity)} ${shownUnit(line.unit)}`;
-const price = (line, currency) => `${line.currency ?? currency ?? ''} ${number(line.unit_price)?.toFixed(2)}`.trim();
+const quantity = (line) => (number(line.quantity) == null ? 'Unreadable' : `${number(line.quantity)} ${shownUnit(line.unit)}`);
+const price = (line, currency) => (number(line.unit_price) == null ? 'Unreadable' : `${line.currency ?? currency ?? ''} ${number(line.unit_price).toFixed(4).replace(/(\.\d{2}\d*?)0+$/, '$1')}`.trim());
 const describe = (line) => line.stock_code ?? [line.grade, line.gsm && `${number(line.gsm)}GSM`, line.width_mm && `${number(line.width_mm)} x ${number(line.length_mm)} mm`].filter(Boolean).join(' ');
 const month = (value) => (value ? new Date(value).toLocaleString('en-SG', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : null);
 const sameMonth = (a, b) => String(a).slice(0, 7) === String(b).slice(0, 7);
@@ -57,29 +57,6 @@ export const itemKey = (line) =>
     ].join('|')
     : null;
 
-/** Tolerance from a Sales Contract clause such as "+/- 10% in quantity and amount" */
-export const parseVariation = (text) => {
-  const clause = String(text ?? '').toUpperCase();
-  if (/\b(AMOUNT|VALUE|PRICE|GSM|GRAMMAGE|THICKNESS|CALIPER|MOISTURE|BRIGHTNESS)\b/.test(clause) && !/QUANTIT|\bQTY\b|\bTONS?\b|\bTONNES?\b|\bMTS?\b|\bKGS?\b/.test(clause)) return null;
-
-  const both = clause.match(/(?:\+\s*\/\s*-|±|PLUS\s+OR\s+MINUS|MORE\s+OR\s+LESS)(?:\s+OF)?\s*(\d+(?:\.\d+)?)\s*%/);
-  const plus = both ? null : clause.match(/(?:\+|PLUS\b|UP\s+TO\b)(?:\s+OF)?\s*(\d+(?:\.\d+)?)\s*%/);
-  const minus = both ? null : clause.match(/(?:(?:^|[^0-9])-\s*|MINUS\b(?:\s+OF)?\s*)(\d+(?:\.\d+)?)\s*%/);
-  const above = both ? Number(both[1]) : plus ? Number(plus[1]) : null;
-  const below = both ? Number(both[1]) : minus ? Number(minus[1]) : null;
-  if (above == null && below == null) return null;
-
-  const option = /BUYER'?S?\s+OPTION/.test(clause) ? 'buyer' : /SELLER'?S?\s+OPTION/.test(clause) ? 'seller' : null;
-  return { percent: above ?? below, above, below, option, text: String(text).trim() };
-};
-export const describeVariation = (clause) => {
-  if (!clause) return 'none';
-  if (clause.above != null && clause.below != null) return clause.above === clause.below ? `±${clause.above}%` : `+${clause.above}% / -${clause.below}%`;
-
-  return clause.above != null ? `+${clause.above}%` : `-${clause.below}%`;
-};
-const describeClause = (clause) => `${describeVariation(clause)}${clause.option ? ` at the ${clause.option}'s option` : ''}`;
-
 /** Pairs lines with unused candidates, running each matcher pass across all lines before falling back */
 export const pair = (lines, candidates, matchers) => {
   const used = new Set();
@@ -88,7 +65,10 @@ export const pair = (lines, candidates, matchers) => {
     for (const line of lines) {
       if (matched.has(line.id)) continue;
 
-      const found = candidates.find((candidate) => !used.has(candidate.id) && matches(line, candidate));
+      const test = matches.unique ?? matches;
+      const options = candidates.filter((candidate) => !used.has(candidate.id) && test(line, candidate));
+      const rivals = matches.unique && options.length === 1 ? lines.filter((other) => !matched.has(other.id) && test(other, options[0])) : [];
+      const found = matches.unique ? (options.length === 1 && rivals.length === 1 ? options[0] : null) : options[0];
       if (found) {
         used.add(found.id);
         matched.set(line.id, found);
@@ -103,15 +83,34 @@ const compatibleSpecs = (line, candidate) =>
   (!line.grade || !candidate.grade || line.grade === candidate.grade) && sameSpec(number(line.gsm), number(candidate.gsm)) && sameSpec(number(line.width_mm), number(candidate.width_mm))
   && sameSpec(number(line.length_mm), number(candidate.length_mm));
 
+// Suppliers name grades their own way ("2/SIDE COATED ART CARD (KNIGHT)" for NEO KNIGHT), so generic words don't count
+const GENERIC_WORDS = new Set(['SIDE', 'COATED', 'UNCOATED', 'ART', 'CARD', 'PAPER', 'BOARD', 'GLOSS', 'MATT', 'SILK', 'WHITE', 'SHEET', 'SHEETS', 'GSM', 'GRADE', 'C1S', 'C2S']);
+const nameWords = (grade) =>
+  new Set(
+    String(grade ?? '')
+      .toUpperCase()
+      .split(/[^A-Z0-9]+/)
+      .filter((word) => word.length >= 3 && /[A-Z]/.test(word) && !GENERIC_WORDS.has(word))
+  );
+const shareName = (a, b) => [...nameWords(a)].some((word) => nameWords(b).has(word));
+const sameName = (a, b) => nameWords(a).size > 0 && [...nameWords(a)].sort().join() === [...nameWords(b)].sort().join();
+const conflicting = (line, candidate) =>
+  Boolean(line.stock_code && candidate.stock_code && line.stock_code !== candidate.stock_code) || (nameWords(line.grade).size > 0 && nameWords(candidate.grade).size > 0 && !shareName(line.grade, candidate.grade));
+const fullSpec = (line) => number(line.gsm) != null && number(line.width_mm) != null && number(line.length_mm) != null;
+
 export const PO_SC_MATCHERS = [
   (line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code && compatibleSpecs(line, candidate),
   (line, candidate) => sizeKey(line) === sizeKey(candidate) && Boolean(line.grade && candidate.grade) && line.grade === candidate.grade,
-  (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate) && (!line.grade || !candidate.grade)
+  (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate) && (!line.grade || !candidate.grade),
+  // These two only pair when exactly one line and one candidate fit, so row order never decides
+  { unique: (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate) && sameName(line.grade, candidate.grade) },
+  { unique: (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate) && shareName(line.grade, candidate.grade) },
+  { unique: (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate) && !conflicting(line, candidate) }
 ];
 export const REORDER_PO_MATCHERS = [(line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code, (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate)];
 
-/** PO against SC is blocking unless the SC's own clause covers the quantity; re-order against PO is information */
-export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }, { previousClause = null } = {}) => {
+/** PO against SC must match exactly; re-order against PO is information */
+export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }) => {
   const exceptions = [];
   const matches = [];
   const add = (exception) => exceptions.push({ severity: 'BLOCKING', status: 'OPEN', item_key: null, ...exception });
@@ -124,14 +123,6 @@ export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }, { previousClaus
       add({ type: 'DATE_MISMATCH', field: 'shipment_month', expected, actual, message: `The Sales Contract ships in ${actual}, but the PO asks for ${expected}.` });
     }
 
-    const clause = parseVariation(sc.variation_text);
-    const before = parseVariation(previousClause);
-    const clauseFlag = (message) => add({ type: 'VARIATION_CLAUSE', severity: 'INFO', field: 'variation_text', expected: previousClause, actual: sc.variation_text, message });
-    if (!clause && before) clauseFlag(`This Sales Contract has no variation clause, but the seller's last one allowed ${describeClause(before)}. Quantities must match exactly.`);
-    else if (clause && before && describeClause(clause) !== describeClause(before)) clauseFlag(`The clause changed from ${describeClause(before)} on the seller's last Sales Contract to ${describeClause(clause)}.`);
-    if (clause && (clause.above == null || clause.below == null)) clauseFlag(`The clause only allows the quantity to go ${clause.above != null ? `up by ${clause.above}` : `down by ${clause.below}`}%.`);
-    if (clause?.option === 'buyer') clauseFlag("The variation is at the buyer's option, so OVOL decides whether to take it.");
-
     const { pairs, unmatched } = pair(po.lines, sc.lines, PO_SC_MATCHERS);
     for (const [poLine, scLine] of pairs) {
       const key = itemKey(poLine);
@@ -142,23 +133,29 @@ export const checkOrder = ({ REORDER: reorder, PO: po, SC: sc }, { previousClaus
 
       matches.push([scLine.id, poLine.id]);
       const ids = { po_line_id: poLine.id, sc_line_id: scLine.id, item_key: key };
-      const qtyDiff = compareQuantity(poLine, scLine);
-      if (!qtyDiff.equal) {
+      const unread = [['PO', poLine], ['Sales Contract', scLine]];
+      const missing = (field) => unread.filter(([, line]) => number(line[field]) == null).map(([name]) => name);
+      if (missing('quantity').length)
+        add({
+          type: 'QTY_MISMATCH',
+          field: 'quantity',
+          ...ids,
+          expected: quantity(poLine),
+          actual: quantity(scLine),
+          message: `The ${missing('quantity').join(' and ')} quantity for ${describe(poLine)} couldn't be read. Enter it to finish the check.`
+        });
+      else {
+        const qtyDiff = compareQuantity(poLine, scLine);
         const detail = { type: 'QTY_MISMATCH', field: 'quantity', ...ids, expected: quantity(poLine), actual: quantity(scLine) };
         if (!qtyDiff.compatible) add({ ...detail, message: `The Sales Contract quantity (${quantity(scLine)}) uses a different unit from the PO (${quantity(poLine)}).` });
-        else {
-          const { change } = qtyDiff;
-          const shown = `${Math.abs(change).toFixed(1).replace(/\.0$/, '')}% ${change > 0 ? 'above' : 'below'} the PO`;
-          const limit = change > 0 ? clause?.above : clause?.below;
-          const covered = limit != null && Math.abs(change) <= limit + 1e-9;
-          if (covered) add({ ...detail, severity: 'INFO', message: `The Sales Contract quantity is ${shown}, within its ${describeVariation(clause)} clause. Confirm the supplier meant to contract a different quantity.` });
-          else add({ ...detail, message: `The Sales Contract quantity is ${shown}${clause ? `, beyond its ${describeVariation(clause)} clause` : '. There is no variation clause, so it must match exactly'}.` });
-        }
+        else if (!qtyDiff.equal) add({ ...detail, message: `The Sales Contract quantity is ${Math.abs(qtyDiff.change).toFixed(1).replace(/\.0$/, '')}% ${qtyDiff.change > 0 ? 'above' : 'below'} the PO. They must match exactly.` });
       }
-      if (round(poLine.unit_price, 4) !== round(scLine.unit_price, 4)) {
-        const [expected, actual] = [price(poLine, po.currency), price(scLine, sc.currency)];
+
+      const [expected, actual] = [price(poLine, po.currency), price(scLine, sc.currency)];
+      if (missing('unit_price').length)
+        add({ type: 'PRICE_MISMATCH', field: 'unit_price', ...ids, expected, actual, message: `The ${missing('unit_price').join(' and ')} unit price for ${describe(poLine)} couldn't be read. Enter it to finish the check.` });
+      else if (round(poLine.unit_price, 4) !== round(scLine.unit_price, 4))
         add({ type: 'PRICE_MISMATCH', field: 'unit_price', ...ids, expected, actual, message: `The Sales Contract price (${actual}) does not match the PO (${expected}).` });
-      }
     }
     for (const scLine of unmatched) add({ type: 'EXTRA_ITEM', field: 'line', sc_line_id: scLine.id, item_key: itemKey(scLine), expected: null, actual: describe(scLine), message: `${describe(scLine)} is on the Sales Contract but not on the PO.` });
   }

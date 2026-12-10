@@ -1,13 +1,13 @@
+import { CURRENCY, toNumber, UNIT } from '@/app/admin/exception-reports/modules/numbers';
 import { inflateRawSync } from 'node:zlib';
 
 const CONFIRM_BELOW = 90;
 const MAX_INFLATED = 20 * 1024 * 1024;
 const MAX_CELLS = 250_000;
-const CURRENCY = /\b(USD|SGD|MYR|EUR|JPY|CNY|RMB)\b/;
-const UNIT = /\b(M\/?TONS?|MTS?|TNE|TONNES?|TONS?|KGS?)\b/i;
 const GSM = /(\d{2,3}(?:\.\d+)?)\s*(?:G\/?SM|GSM|G\/M2|GM2|GMS?|GRAMS?)\b/gi;
 const SIZE_MM = /(\d{2,4}(?:\.\d+)?)\s*(?:MM)?\s*[X×*]\s*(\d{2,4}(?:\.\d+)?)\s*MM\b/gi;
 const SIZE_IN = /(\d{1,2}(?:\.\d+)?)\s*[X×*]\s*(\d{1,2}(?:\.\d+)?)\s*(?:"|''|”|IN(?:CH(?:ES)?)?\b)/gi;
+const MONTH_YEAR = /\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?\s*(20\d{2})\b/i;
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const COMPANY = /\b(SDN\.?\s*BHD|PTE\.?\s*LTD|LIMITED|CO\.?,?\s*LTD|LTD|INC|CORP(?:ORATION)?|TRADING|GMBH)\b/i;
 const SUMMARY = /^\s*(?:(?:SUB|GRAND|CONTRACT|ORDER|INVOICE|OVERALL|PAGE|NET)\s*-?\s*)?TOTALS?(?:\s+(?:AMOUNT|VALUE|SUM|QTY|QUANTITY|PRICE|COST|[A-Z]{3})|\s*\([^)]*\))*\s*[:.-]?\s*$/i;
@@ -26,13 +26,12 @@ const roleOf = (header) => ROLES.find(([, pattern]) => pattern.test(header.toUpp
 const round = (value, places = 3) => Math.round(value * 10 ** places) / 10 ** places;
 const money = (value) => value.toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
-/** A plain number, ignoring currency and units; null when unreadable */
-export const toNumber = (text) => {
-  const cleaned = String(text ?? '')
-    .toUpperCase()
-    .replace(new RegExp(`${CURRENCY.source}|${UNIT.source}`, 'gi'), '')
-    .replace(/[\s$]/g, '');
-  return /^\d{1,3}(,\d{3})+(\.\d+)?$|^\d+(\.\d+)?$/.test(cleaned) ? Number(cleaned.replaceAll(',', '')) : null;
+/** Notes and terms under a table often spill into its grid; a real line has a number somewhere */
+const looksLikeLine = (quantityText, priceText, amountText) => {
+  if ([quantityText, priceText, amountText].some((text) => toNumber(text) != null)) return true;
+
+  const characters = quantityText.replace(/\s/g, '');
+  return characters.length > 0 && (characters.match(/\d/g) ?? []).length * 2 >= characters.length;
 };
 const unitOf = (...texts) => {
   const found = texts.map((text) => String(text ?? '').match(UNIT)?.[1]).find(Boolean);
@@ -48,18 +47,35 @@ const currencyOf = (...texts) =>
     )
     .find(Boolean) ?? null;
 
-/** Grade, GSM and size from a description, with grade aliases applied */
-const describe = (text, aliases) => {
+/** OCR often reads a 0 next to a unit as the letter O, as in "940. OMM" */
+const fixDigits = (text) => text.replace(/(\d)\.\s*O(?=\s*MM\b)/gi, '$1.0').replace(/(\d)O(?=\s*(?:MM|GSM)\b)/gi, (_, digit) => `${digit}0`);
+
+/** Size fragments left over when a size is split across columns, such as "826.0 X" */
+const LEFTOVER = new RegExp(`^(?:\\d+(?:\\.\\d+)?(?:MM|CM|"|”|'')?|[X×*]|${UNIT.source}|${CURRENCY.source})$`, 'i');
+const containsWords = (text, words) => new RegExp(`(?:^|[^A-Z0-9])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^A-Z0-9])`).test(text);
+
+/** Grade, GSM and size from a description, with grade aliases or a known grade name applied */
+const describe = (description, aliases) => {
+  const text = fixDigits(description);
   const upper = text.toUpperCase();
   const gsm = [...text.matchAll(GSM)][0];
   const mm = [...text.matchAll(SIZE_MM)][0];
   const inches = [...text.matchAll(SIZE_IN)][0];
   const [width, length] = mm ? [Number(mm[1]), Number(mm[2])] : inches ? [Math.round(Number(inches[1]) * 25.4), Math.round(Number(inches[2]) * 25.4)] : [null, null];
-  const written = text.replace(GSM, ' ').replace(SIZE_MM, ' ').replace(SIZE_IN, ' ').replace(/[;,]/g, ' ').replace(/\s+/g, ' ').trim();
-  const alias = aliases.find(({ alias }) => upper.includes(alias.toUpperCase()));
+  const written = text
+    .replace(GSM, ' ')
+    .replace(SIZE_MM, ' ')
+    .replace(SIZE_IN, ' ')
+    .replace(/[;,:]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word && !LEFTOVER.test(word))
+    .join(' ');
+  const byLength = [...aliases].sort((a, b) => b.alias.length - a.alias.length);
+  const alias = byLength.find(({ alias }) => upper.includes(alias.toUpperCase()));
+  const known = [...new Set(aliases.map(({ grade }) => grade.toUpperCase()))].sort((a, b) => b.length - a.length).find((grade) => containsWords(upper, grade));
   return {
     written: { grade: written || null, gsm: gsm?.[0] ?? null, size: mm?.[0] ?? inches?.[0] ?? null },
-    grade: alias?.grade ?? (written.toUpperCase() || null),
+    grade: alias?.grade ?? known ?? (written.toUpperCase() || null),
     gsm: gsm ? Number(gsm[1]) : null,
     width,
     length
@@ -96,12 +112,18 @@ const readDetails = (lines, kind) => {
   const currencies = new Map();
   for (const line of lines) for (const [code] of line.toUpperCase().matchAll(new RegExp(CURRENCY.source, 'g'))) currencies.set(code, (currencies.get(code) ?? 0) + 1);
   const currency = [...currencies.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-  const shipmentText = lines
-    .find((line) => /\b(ETD|SHIPMENT|DELIVERY)\b/i.test(line))
-    ?.replace(/^\s*(SHIPMENT|DELIVERY)\b[\s:.-]*/i, '')
-    .trim()
-    .slice(0, 255) || null;
-  const month = shipmentText?.toUpperCase().match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?\s*(20\d{2})\b/);
+  // The shipment date sits on an ETD or shipment line, or on the line after a "Shipment:" heading
+  const dated = (line) => MONTH_YEAR.test(line ?? '');
+  const shipmentAt = [/\bETD\b/i, /\b(SHIPMENT|DELIVERY)\b/i]
+    .flatMap((pattern) => lines.map((line, index) => (pattern.test(line) && (dated(line) || (/:\s*$/.test(line) && dated(lines[index + 1]))) ? index : -1)))
+    .find((index) => index !== -1);
+  const shipmentText = shipmentAt == null
+    ? null
+    : (dated(lines[shipmentAt]) ? lines[shipmentAt] : `${lines[shipmentAt]} ${lines[shipmentAt + 1]}`)
+      .replace(/^\s*(SHIPMENT|DELIVERY)\b[\s:.-]*/i, '')
+      .trim()
+      .slice(0, 255);
+  const month = shipmentText?.toUpperCase().match(MONTH_YEAR);
   const variationText = lines.find((line) =>
     /(\+\s*\/?\s*-?|±|PLUS|MINUS|MORE OR LESS|UP TO)(\s+OF)?\s*\d+(\.\d+)?\s*%/i.test(line) && /QUANTIT|\bQTY\b|TOLERANCE|VARIATION|MORE OR LESS/i.test(line)
     && (/QUANTIT|\bQTY\b|\bTONS?\b|\bTONNES?\b|\bMTS?\b|\bKGS?\b/i.test(line) || !/\b(AMOUNT|VALUE|PRICE|GSM|GRAMMAGE|THICKNESS|CALIPER|MOISTURE|BRIGHTNESS)\b/i.test(line))
@@ -121,6 +143,7 @@ const readDetails = (lines, kind) => {
 const routeField = (field) => {
   if (field.value == null) return { ...field, route: 'enter', reason: field.reason ?? "Couldn't read this value" };
   if (field.reason) return { ...field, route: 'confirm' };
+  if (field.corroborated) return { ...field, route: 'accept' };
   if (field.confidence < CONFIRM_BELOW) return { ...field, route: 'confirm', reason: field.confidence < 60 ? 'Hard to read' : 'Low confidence in this value' };
 
   return { ...field, route: 'accept' };
@@ -149,6 +172,7 @@ export const parseTextract = (blocks, { kind, hasText, aliases }) => {
   const lines = [];
   const fields = [];
   let amounts = 0;
+  let quantities = 0;
   for (const table of blocks.filter((block) => block.BlockType === 'TABLE')) {
     const grid = new Map();
     for (const cell of children(table).filter((block) => block.BlockType === 'CELL')) grid.set(cell.RowIndex, { ...grid.get(cell.RowIndex), [cell.ColumnIndex]: cell });
@@ -165,11 +189,18 @@ export const parseTextract = (blocks, { kind, hasText, aliases }) => {
     );
     if (!roles.quantity) continue;
 
+    // Specs often sit in a column with no header, such as "230GSM ; 826MM X 1143MM" beside the product name
+    const untitled = Object.keys(columns)
+      .map(Number)
+      .filter((column) => !columns[column] && !Object.values(roles).includes(column));
     for (const row of rowNumbers.filter((number) => !headers.includes(number))) {
       const cells = grid.get(row);
       const at = (role) => (roles[role] ? cells[roles[role]] : null);
       const description = roles.description
-        ? textOf(at('description'))
+        ? [roles.description, ...untitled]
+          .map((column) => textOf(cells[column]))
+          .filter(Boolean)
+          .join(' ')
         : Object.entries(cells)
           .filter(([column]) => !Object.values(roles).includes(Number(column)))
           .map(([, cell]) => textOf(cell))
@@ -190,30 +221,49 @@ export const parseTextract = (blocks, { kind, hasText, aliases }) => {
           .map(([, cell]) => textOf(cell))
           .find(Boolean)
         || '';
-      if (SUMMARY.test(label)) {
+      // A total's label can land in any column, and an unnamed figure equal to the lines' sum is a total too
+      const quantityValue = toNumber(textOf(at('quantity')));
+      const unnamed = !description && !textOf(at('code'));
+      const totalRow = unnamed
+        && (Object.values(cells).some((cell) => /\bTOTALS?\b/i.test(textOf(cell))) || (lines.length > 1 && !textOf(at('price')) && quantityValue != null && Math.abs(quantityValue - quantities) < 0.001));
+      if (SUMMARY.test(label) || totalRow) {
         if (roles.amount && textOf(at('amount'))) {
           const total = field('amount', 'total', 'Contract total');
           const reason = total.value != null && amounts && Math.abs(total.value - amounts) > 0.01 ? `Lines add up to ${money(amounts)}` : undefined;
-          fields.push(routeField({ ...total, id: 'total', reason, expect: amounts ? { value: round(amounts, 2), working: 'the sum of the lines' } : null }));
+          const corroborated = total.value != null && amounts > 0 && !reason;
+          fields.push(routeField({ ...total, id: 'total', reason, corroborated, expect: amounts ? { value: round(amounts, 2), working: 'the sum of the lines' } : null }));
         }
 
         continue;
       }
-      if (!textOf(at('quantity'))) continue;
+
+      // A row with a stock code or a paper spec is an item even if its numbers can't be read; the check asks for them
+      const identified = Boolean(textOf(at('code'))) || /\d\s*GSM\b/i.test(description);
+      if (!identified && (!textOf(at('quantity')) || !looksLikeLine(textOf(at('quantity')), textOf(at('price')), textOf(at('amount'))))) continue;
 
       const n = lines.length + 1;
       const quantity = field('quantity', n, `Line ${n} quantity`);
       const price = field('price', n, `Line ${n} unit price`);
+      const amount = roles.amount ? field('amount', n, `Line ${n} amount`) : null;
       const unit = unitOf(quantity.read, columns[roles.quantity]) ?? 'MT';
       const currency = currencyOf(price.read, columns[roles.price]) ?? details.currency;
+      const expected = quantity.value != null && price.value != null ? round(quantity.value * price.value, 2) : null;
+      const adds = amount?.value == null || expected == null || Math.abs(amount.value - expected) <= Math.max(0.01, expected * 0.005);
+      // Three independent readings agreeing on quantity x price = amount vouch for each other
+      const corroborated = amount?.value != null && expected != null && adds;
       lines.push(makeLine({ lineNo: n, code: textOf(at('code')), description, quantityText: quantity.read, priceText: price.read, unit, currency, aliases }));
-      fields.push(routeField(quantity));
-      if (roles.price) fields.push(routeField(price));
-      if (roles.amount) {
-        const amount = field('amount', n, `Line ${n} amount`);
-        const expected = quantity.value != null && price.value != null ? round(quantity.value * price.value, 2) : null;
-        const adds = amount.value == null || expected == null || Math.abs(amount.value - expected) <= Math.max(0.01, expected * 0.005);
-        fields.push(routeField({ ...amount, expect: expected == null ? null : { value: expected, working: `${quantity.value} x ${price.value}` }, reason: adds ? undefined : `Doesn't equal ${quantity.value} x ${price.value} = ${money(expected)}` }));
+      quantities += quantity.value ?? 0;
+      fields.push(routeField({ ...quantity, corroborated }));
+      if (roles.price) fields.push(routeField({ ...price, corroborated }));
+      if (amount) {
+        fields.push(
+          routeField({
+            ...amount,
+            corroborated,
+            expect: expected == null ? null : { value: expected, working: `${quantity.value} x ${price.value}` },
+            reason: adds ? undefined : `Doesn't equal ${quantity.value} x ${price.value} = ${money(expected)}`
+          })
+        );
         amounts += amount.value ?? expected ?? 0;
       }
     }
