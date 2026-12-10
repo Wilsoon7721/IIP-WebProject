@@ -1,10 +1,47 @@
 'use client';
 
 import Dialog, { Button, DialogActions, Field, INPUT, useSubmit } from '@/components/Dialog';
-import { Check, Copy, Mail, RotateCcw, Send } from 'lucide-react';
+import { Check, Copy, Mail, Pencil, RotateCcw, Send } from 'lucide-react';
 import { useState } from 'react';
 
-const QUICK_REASONS = ['Supplier confirmed the figures by email', 'PO quantity was raised to meet the MOQ', 'Within the ±10% variation clause', 'Price agreed with the supplier separately'];
+const QUICK_REASONS = ['Supplier confirmed the figures by email', 'PO quantity was raised to meet the MOQ', 'Price agreed with the supplier separately'];
+
+/** Sets a value as written on the document when it was misread; the order is checked again */
+export const CorrectValue = ({ lineId, field, label, read, prompt = false }) => {
+  const [editing, setEditing] = useState(prompt);
+  const [value, setValue] = useState(read ?? '');
+  const { submit, pending, error } = useSubmit(() => setEditing(false));
+
+  if (!editing)
+    return (
+      <Button tone='ghost' data-track='exception-reports.correct-open' className='px-2 py-1 text-xs' onClick={() => setEditing(true)}>
+        <Pencil className='size-3.5' />
+        {`Correct the ${label}`}
+      </Button>
+    );
+
+  return (
+    <form
+      className='flex flex-wrap items-center gap-2'
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit(`/api/reports/lines/${lineId}`, 'PATCH', { field, value });
+      }}>
+      <input
+        aria-label={`The ${label} as on the document`}
+        value={value}
+        placeholder='As on the document'
+        inputMode='decimal'
+        onChange={(event) => setValue(event.target.value)}
+        className={`${INPUT} w-36 font-mono`} />
+      <Button type='submit' tone='secondary' data-track='exception-reports.correct-save' disabled={pending || !value.trim()} className='px-2.5 py-1.5 text-xs'>
+        <Check className='size-3.5' />
+        {pending ? 'Checking again...' : 'Save and check again'}
+      </Button>
+      {error && <p className='w-full text-xs text-red-700'>{error}</p>}
+    </form>
+  );
+};
 
 export const ExceptionActions = ({ exception, label }) => {
   const [open, setOpen] = useState(false);

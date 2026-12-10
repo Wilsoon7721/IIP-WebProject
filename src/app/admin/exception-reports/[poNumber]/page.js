@@ -1,15 +1,15 @@
-import { describeVariation, pair, parseVariation, PO_SC_MATCHERS, REORDER_PO_MATCHERS } from '@/app/admin/exception-reports/modules/engine';
+import { pair, PO_SC_MATCHERS, REORDER_PO_MATCHERS } from '@/app/admin/exception-reports/modules/engine';
 import { Badge } from '@/components/DataTable';
 import { actionLabel, ActorName, formatDuration, OutcomeBadge, timeFormat } from '@/components/Observatory';
 import { getUser, hasPermission, requirePermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
-import { ArrowLeft, CircleAlert, CircleCheck, FileSpreadsheet, FileText, Info, Mail, Scale, Upload } from 'lucide-react';
+import { ArrowLeft, CircleAlert, CircleCheck, ExternalLink, FileSpreadsheet, FileText, Info, Mail, ScanLine, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
 import OrderStatus from '../OrderStatus';
-import { ExceptionActions, SendToErpButton, SupplierEmailButton } from './OrderActions';
+import { CorrectValue, ExceptionActions, SendToErpButton, SupplierEmailButton } from './OrderActions';
 import TallySection from './TallySection';
 
 export const metadata = { title: 'Order tally' };
@@ -27,6 +27,8 @@ const EXCEPTION_LABELS = {
   NOT_ON_PO: 'Re-order item not on the PO',
   VARIATION_CLAUSE: 'Variation clause'
 };
+const DOCUMENT_NAMES = { REORDER: 're-order report', PO: 'PO', SC: 'Sales Contract' };
+const VALUE_LABELS = { quantity: 'quantity', unit_price: 'unit price' };
 const DOCUMENTS = [
   { kind: 'REORDER', label: 'Re-order report', icon: FileSpreadsheet },
   { kind: 'PO', label: 'Purchase order', icon: FileText },
@@ -96,7 +98,7 @@ const DocumentCard = ({ label, icon: Icon, document }) => {
   );
 };
 
-const ExceptionCard = ({ exception, canApprove }) => {
+const ExceptionCard = ({ exception, canApprove, canReview, values = [] }) => {
   const blocking = exception.severity === 'BLOCKING';
   const Icon = blocking ? CircleAlert : Info;
   return (
@@ -104,7 +106,7 @@ const ExceptionCard = ({ exception, canApprove }) => {
       <div className='flex flex-wrap items-center gap-2'>
         <Icon className={`size-4 shrink-0 ${blocking ? 'text-red-600' : 'text-amber-600'}`} />
         <span className='font-medium text-neutral-900'>{EXCEPTION_LABELS[exception.type] ?? exception.type}</span>
-        <Badge tone={blocking ? 'danger' : 'warning'}>{blocking ? 'Blocking' : exception.type === 'QTY_MISMATCH' ? 'Within clause' : 'Information'}</Badge>
+        <Badge tone={blocking ? 'danger' : 'warning'}>{blocking ? 'Blocking' : 'Information'}</Badge>
         {exception.status !== 'OPEN' && <Badge tone='brand'>{exception.status === 'ACCEPTED' ? 'Accepted' : 'Resolved'}</Badge>}
         {exception.stock_code && <code className='ml-auto font-mono text-xs text-neutral-500'>{exception.stock_code}</code>}
       </div>
@@ -124,6 +126,56 @@ const ExceptionCard = ({ exception, canApprove }) => {
             ))}
         </dl>
       )}
+      {values.some((value) => value.doubt || value.corrected) && (
+        <ul className='mt-3 space-y-2'>
+          {values.filter((value) => value.doubt || value.corrected).map((value) => (
+            <li key={`${value.lineId}:${value.field}`} className='rounded-lg bg-white/70 px-3 py-2 text-sm ring-1 ring-neutral-200'>
+              <p className='flex flex-wrap items-center gap-x-2 gap-y-1 text-neutral-700'>
+                <ScanLine className='size-4 shrink-0 text-neutral-400' />
+                {value.corrected
+                  ? `The ${DOCUMENT_NAMES[value.kind]} ${VALUE_LABELS[value.field]} was set to ${value.corrected.to} by ${value.corrected.by ?? 'a reviewer'}.`
+                  : value.doubt.read
+                  ? `The ${DOCUMENT_NAMES[value.kind]} ${VALUE_LABELS[value.field]} was hard to read: Textract read "${value.doubt.read}" (${Math.round(value.doubt.confidence)}% sure).`
+                  : `The ${DOCUMENT_NAMES[value.kind]} ${VALUE_LABELS[value.field]} couldn't be read.`}
+                {value.uploadId && (
+                  <a
+                    href={`/api/reports/uploads/${value.uploadId}/file`}
+                    target='_blank'
+                    rel='noopener noreferrer'
+                    data-track='exception-reports.view-source'
+                    className='inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-brand-700 hover:underline'>
+                    View the document
+                    <ExternalLink className='size-3' />
+                  </a>
+                )}
+              </p>
+              {canReview && (
+                <div className='mt-2'>
+                  <CorrectValue
+                    lineId={value.lineId}
+                    field={value.field}
+                    label={`${DOCUMENT_NAMES[value.kind]} ${VALUE_LABELS[value.field]}`}
+                    read={value.corrected ? value.current : (value.doubt.number ?? '')}
+                    prompt={!value.corrected} />
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canReview && values.some((value) => !value.doubt && !value.corrected) && (
+        <div className='mt-2 flex flex-wrap items-center gap-1 text-xs text-neutral-500'>
+          Read wrongly?
+          {values.filter((value) => !value.doubt && !value.corrected).map((value) => (
+            <CorrectValue
+              key={`${value.lineId}:${value.field}`}
+              lineId={value.lineId}
+              field={value.field}
+              label={`${DOCUMENT_NAMES[value.kind]} ${VALUE_LABELS[value.field]}`}
+              read={value.current} />
+          ))}
+        </div>
+      )}
       {(exception.resolution_note || canApprove) && (
         <div className='mt-3 flex flex-wrap items-center justify-between gap-2'>
           <p className='text-xs text-neutral-500'>
@@ -138,38 +190,6 @@ const ExceptionCard = ({ exception, canApprove }) => {
         </div>
       )}
     </li>
-  );
-};
-
-/** The SC's tolerance, kept apart from the exceptions because it sets what counts as one */
-const VariationClause = ({ text, notes }) => {
-  const clause = parseVariation(text);
-  return (
-    <section className='mb-6 rounded-xl border border-neutral-200 bg-white p-4'>
-      <div className='flex flex-wrap items-center gap-2'>
-        <Scale className='size-4 text-brand-600' />
-        <h2 className='text-sm font-semibold text-neutral-900'>Variation clause</h2>
-        <Badge tone={clause ? 'brand' : 'neutral'}>{clause ? `${describeVariation(clause)} quantity` : 'None'}</Badge>
-      </div>
-      {text && <p className='mt-2 text-sm text-neutral-700 italic'>{`"${text}"`}</p>}
-      <p className='mt-2 text-sm text-neutral-600'>
-        {clause
-          ? `Quantities on the Sales Contract within ${
-            describeVariation(clause)
-          } of the PO show as "Within clause" and don't block the order. Beyond that, they're blocking. Unit prices must always match, and the same tolerance applies to the shipped quantity later.`
-          : 'The Sales Contract has no variation clause, so its quantities must match the PO exactly.'}
-      </p>
-      {notes.length > 0 && (
-        <ul className='mt-3 space-y-1.5'>
-          {notes.map((note) => (
-            <li key={note.id} className='flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900'>
-              <Info className='mt-0.5 size-4 shrink-0 text-amber-600' />
-              {note.message}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
   );
 };
 
@@ -261,6 +281,47 @@ const OrderTally = async ({ params }) => {
     `
   ]);
 
+  const [readings, corrections] = documents.length
+    ? await Promise.all([
+      sql`SELECT id, document_id, reading->'fields' AS fields FROM reports.uploads WHERE document_id = ANY(${documents.map((document) => document.id)}::uuid[])`,
+      sql`
+        SELECT a.resource_id AS line_id, a.diff, u.name FROM observatory.audit_logs a LEFT JOIN auth.users u ON u.id = a.user_id
+        WHERE a.action = 'LINE_CORRECTED' AND a.resource_table = 'reports.document_lines' AND a.resource_id = ANY(${lines.map((line) => line.id)}::uuid[])
+        ORDER BY a.timestamp DESC
+      `
+    ])
+    : [[], []];
+
+  // Values Textract was unsure of are assumed right, and only raised where they cause an exception
+  const lineById = new Map(lines.map((line) => [line.id, line]));
+  const uploadOf = new Map(readings.map((upload) => [upload.document_id, upload]));
+  const doubtOf = (line, field) => {
+    const read = uploadOf.get(line.document_id)?.fields?.find((candidate) => candidate.id === `line-${line.line_no}-${field === 'unit_price' ? 'price' : 'quantity'}`);
+    if (read && read.route !== 'accept') return { read: read.read, confidence: read.confidence, number: read.value == null ? null : String(read.value) };
+
+    return line[field] == null ? { read: null, confidence: 0, number: null } : null;
+  };
+  const correctionOf = (lineId, field) => {
+    const found = corrections.find((correction) => correction.line_id === lineId && correction.diff?.[field]);
+    return found ? { to: found.diff[field].to, by: found.name } : null;
+  };
+  const valuesFor = (exception) =>
+    ['quantity', 'unit_price'].includes(exception.field)
+      ? [['PO', exception.po_line_id], ['SC', exception.sc_line_id]]
+        .map(([kind, lineId]) => [kind, lineById.get(lineId)])
+        .filter(([, line]) => line && uploadOf.get(line.document_id)?.fields?.length)
+        .map(([kind, line]) => ({
+          kind,
+          lineId: line.id,
+          field: exception.field,
+          current: line[exception.field] == null ? '' : String(Number(line[exception.field])),
+          uploadId: uploadOf.get(line.document_id).id,
+          doubt: doubtOf(line, exception.field),
+          corrected: correctionOf(line.id, exception.field)
+        }))
+      : [];
+  const assumed = lines.reduce((count, line) => count + ['quantity', 'unit_price'].filter((field) => doubtOf(line, field)?.read && !correctionOf(line.id, field)).length, 0);
+
   const checked = Boolean(order.check_id);
   const byKind = Object.fromEntries(documents.map((document) => [document.kind, document]));
   const hasPo = Boolean(byKind.PO);
@@ -321,6 +382,7 @@ const OrderTally = async ({ params }) => {
               </p>
               <p className='mt-0.5 text-neutral-600'>
                 {open.length - blocking > 0 && `${open.length - blocking} for information. `}
+                {assumed > 0 && `${assumed} ${assumed === 1 ? 'value' : 'values'} Textract was unsure of ${assumed === 1 ? 'was' : 'were'} taken as read; any that change the result are shown on their exception. `}
                 Checked {timeFormat.format(order.ran_at)} by <ActorName name={order.runner_name} id={order.run_by} />.
               </p>
             </div>
@@ -352,13 +414,11 @@ const OrderTally = async ({ params }) => {
         {DOCUMENTS.map(({ kind, label, icon }) => <DocumentCard key={kind} label={label} icon={icon} document={byKind[kind]} />)}
       </div>
 
-      {byKind.SC && <VariationClause text={byKind.SC.variation_text} notes={exceptions.filter((exception) => exception.type === 'VARIATION_CLAUSE')} />}
-
       {lineExceptions.length > 0 && (
         <section className='mb-6'>
           <h2 className='mb-3 text-sm font-semibold text-neutral-900'>Exceptions</h2>
           <ul className='space-y-3'>
-            {lineExceptions.map((exception) => <ExceptionCard key={exception.id} exception={exception} canApprove={canApprove} />)}
+            {lineExceptions.map((exception) => <ExceptionCard key={exception.id} exception={exception} canApprove={canApprove} canReview={canReview} values={valuesFor(exception)} />)}
           </ul>
         </section>
       )}
