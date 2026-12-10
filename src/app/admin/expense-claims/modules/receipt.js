@@ -155,7 +155,8 @@ export const extractReceipt = (lines, { source, pages = 1, fileDate = null }) =>
 /** Whether a free reading is too weak to trust, so paid OCR is worth it */
 export const needsPaidRead = (reading) => {
   const of = (id) => reading.fields.find((item) => item.id === id);
-  return ['total', 'date'].some((id) => of(id)?.value == null || of(id).confidence < ESCALATE_BELOW);
+  // A total guessed as the largest amount is worth a paid read even when the text itself is clear
+  return ['total', 'date'].some((id) => of(id)?.value == null || of(id).confidence < ESCALATE_BELOW) || Boolean(of('total')?.reason);
 };
 
 /** A reading's values with a reviewer's corrections applied */
