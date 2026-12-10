@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 const STORAGE_KEY = 'background-tasks';
 const POLL_MS = 4000;
+const MISSES_BEFORE_WARNING = 3;
 const scopes = new Map();
 const listeners = new Set();
 let version = 0;
@@ -81,7 +82,9 @@ export const setTask = (scope, patch) => {
   const entry = scopeOf(scope);
   if (patch && !entry.task && !patch.status) return;
 
-  entry.task = patch && { ...entry.task, ...patch };
+  // Each start of a task is a new attempt, so a late poll answer from an earlier one is dropped
+  const restarted = patch?.status === 'running' && entry.task?.status !== 'running';
+  entry.task = patch && { ...entry.task, ...patch, ...(restarted && { attempt: (entry.task?.attempt ?? 0) + 1, misses: 0, offline: false }) };
   save();
   emit();
 };
@@ -119,6 +122,8 @@ export const restoreTasks = (userId) => {
   emit();
 };
 export const taskOf = (scope) => scopes.get(scope)?.task ?? null;
+/** A scope's task, re-rendering when it changes or is brought back after a reload */
+export const useTask = (scope) => useSyncExternalStore(subscribe, () => taskOf(scope), () => null);
 const forget = (task) => {
   task.forget();
   clearScope(task.scope);
@@ -151,12 +156,29 @@ const BackgroundTasks = ({ userId = null }) => {
   useEffect(() => {
     if (!polled) return;
 
+    let busy = false;
     const timer = setInterval(async () => {
-      for (const [scope, { task }] of scopes) {
-        if (task?.status !== 'running' || !task.poll) continue;
+      if (busy) return;
 
-        const patch = await fetch(task.poll).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-        if (patch && taskOf(scope)?.status === 'running') setTask(scope, { ...patch, ...(patch.status !== 'running' && { action: task.doneAction ?? task.action }) });
+      busy = true;
+      try {
+        for (const [scope, { task }] of scopes) {
+          if (task?.status !== 'running' || !task.poll) continue;
+
+          const patch = await fetch(task.poll).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+          const current = taskOf(scope);
+          if (current?.status !== 'running' || current.attempt !== task.attempt) continue;
+          // Polling carries on through an outage; the bar says so after a few misses in a row
+          if (!patch) {
+            const misses = (current.misses ?? 0) + 1;
+            setTask(scope, { misses, offline: misses >= MISSES_BEFORE_WARNING });
+            continue;
+          }
+
+          setTask(scope, { ...patch, misses: 0, offline: false, ...(patch.status !== 'running' && { action: task.doneAction ?? task.action }) });
+        }
+      } finally {
+        busy = false;
       }
     }, POLL_MS);
     return () => clearInterval(timer);
@@ -185,6 +207,7 @@ const BackgroundTasks = ({ userId = null }) => {
               <div className='min-w-0 flex-1'>
                 <p className='truncate font-medium'>{task.title}</p>
                 {task.detail && <p className='truncate text-xs text-neutral-600'>{task.detail}</p>}
+                {task.status === 'running' && task.offline && <p className='truncate text-xs text-amber-700'>Can't reach the server right now. Still trying...</p>}
               </div>
               {task.status === 'running' && task.total > 0 && <span className='text-xs text-brand-800 tabular-nums'>{`${task.done} of ${task.total}`}</span>}
               {task.href !== pathname && (

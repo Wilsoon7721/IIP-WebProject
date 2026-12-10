@@ -4,7 +4,7 @@ import { clearAllTasks } from '@/components/BackgroundTasks';
 import { flush } from '@/components/Clickstream';
 import { grants } from '@/lib/permission-nodes';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, ClipboardCheck, FileWarning, KeyRound, LogIn, LogOut, Menu, MousePointerClick, ScrollText, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
+import { ChevronDown, ClipboardCheck, FileWarning, HandCoins, KeyRound, LogIn, LogOut, Menu, MousePointerClick, ReceiptText, ScrollText, ShieldCheck, ShieldUser, Users, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
@@ -14,6 +14,11 @@ const NAVIGATION = [
     label: 'Purchasing',
     icon: ClipboardCheck,
     items: [{ href: '/admin/exception-reports', label: 'Exception Reports', icon: FileWarning, permission: 'reports.read' }]
+  },
+  {
+    label: 'Finance',
+    icon: HandCoins,
+    items: [{ href: '/admin/expense-claims', label: 'Expense Claims', icon: ReceiptText, permission: 'claims.read' }]
   },
   {
     label: 'Administration',
@@ -102,6 +107,7 @@ const Navigation = ({ permissions, pending, collapsed, onToggle, onNavigate }) =
 const UserCard = ({ user, pending, onNavigate }) => {
   const [copied, setCopied] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const timer = useRef(null);
 
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -185,9 +191,13 @@ const UserCard = ({ user, pending, onNavigate }) => {
           disabled={signingOut}
           onClick={async () => {
             setSigningOut(true);
+            setSignOutFailed(false);
             await Promise.race([flush(), new Promise((resolve) => setTimeout(resolve, 3000))]);
             const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
-            if (!response?.ok) return setSigningOut(false);
+            if (!response?.ok) {
+              setSignOutFailed(true);
+              return setSigningOut(false);
+            }
 
             clearAllTasks();
             window.location.href = '/login';
@@ -199,6 +209,11 @@ const UserCard = ({ user, pending, onNavigate }) => {
           <LogOut className='size-4' />
         </button>
       </div>
+      {signOutFailed && (
+        <p role='alert' className='mt-1.5 px-1 text-xs text-red-700'>
+          Couldn't sign out. Try again.
+        </p>
+      )}
     </div>
   );
 };

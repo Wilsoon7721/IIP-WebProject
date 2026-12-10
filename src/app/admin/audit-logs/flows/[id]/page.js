@@ -170,6 +170,10 @@ const FlowDetail = async ({ params }) => {
           WHEN 'reports.orders' THEN (SELECT 'PO ' || o.po_number FROM reports.orders o WHERE o.id = a.resource_id)
           WHEN 'reports.exceptions' THEN (SELECT 'PO ' || o.po_number FROM reports.exceptions e JOIN reports.orders o ON o.id = e.order_id WHERE e.id = a.resource_id)
           WHEN 'reports.uploads' THEN (SELECT u.file_name FROM reports.uploads u WHERE u.id = a.resource_id)
+          WHEN 'claims.runs' THEN (SELECT 'Run #' || r.number FROM claims.runs r WHERE r.id = a.resource_id)
+          WHEN 'claims.receipts' THEN (SELECT c.file_name FROM claims.receipts c WHERE c.id = a.resource_id)
+          WHEN 'claims.flags' THEN (SELECT 'Run #' || r.number FROM claims.flags f JOIN claims.runs r ON r.id = f.run_id WHERE f.id = a.resource_id)
+          WHEN 'claims.gst_rules' THEN (SELECT 'GST rule ' || COALESCE(g.claim_code, g.vendor_pattern) FROM claims.gst_rules g WHERE g.id = a.resource_id)
         END AS resource_name
       FROM observatory.audit_logs a LEFT JOIN auth.users actor ON actor.id = a.user_id
       WHERE a.flow_id = ANY(${ids}::uuid[]) ORDER BY a.seq

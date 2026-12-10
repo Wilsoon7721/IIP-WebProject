@@ -1,7 +1,7 @@
 'use client';
 
 import { currentFlowId } from '@/components/Clickstream';
-import { ExternalLink, LoaderCircle } from 'lucide-react';
+import { ExternalLink, LoaderCircle, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 const PAGE_WIDTH = 1000;
@@ -79,6 +79,7 @@ const Pane = ({ document, selected, onSelect }) => {
   const scroller = useRef(null);
   const [pages, setPages] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const drawable = isDrawable(document);
 
   useEffect(() => {
@@ -91,7 +92,7 @@ const Pane = ({ document, selected, onSelect }) => {
       .then((drawn) => current && setPages(drawn))
       .catch(() => current && setFailed(true));
     return () => (current = false);
-  }, [document.upload?.id, drawable]);
+  }, [document.upload?.id, drawable, attempt]);
 
   // Brings the chosen item into view when it was picked somewhere else
   useEffect(() => {
@@ -114,7 +115,17 @@ const Pane = ({ document, selected, onSelect }) => {
         <div className='flex h-full items-center justify-center text-sm text-neutral-500'>
           {failed
             ? (
-              "The document couldn't be shown. Open the file instead."
+              <span className='flex flex-col items-center gap-3 text-center'>
+                The document couldn't be shown. Try again, or open the file instead.
+                <button
+                  type='button'
+                  data-track='exception-reports.documents-retry'
+                  onClick={() => setAttempt((count) => count + 1)}
+                  className='inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50'>
+                  <RotateCw className='size-3.5' />
+                  Try again
+                </button>
+              </span>
             )
             : (
               <span className='flex items-center gap-2'>
