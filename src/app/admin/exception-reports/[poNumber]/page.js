@@ -3,7 +3,7 @@ import { Badge } from '@/components/DataTable';
 import { actionLabel, ActorName, formatDuration, OutcomeBadge, timeFormat } from '@/components/Observatory';
 import { getUser, hasPermission, requirePermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
-import { ArrowLeft, CircleAlert, CircleCheck, ExternalLink, FileSpreadsheet, FileText, Info, Mail, ScanLine, Upload } from 'lucide-react';
+import { ArrowLeft, CircleAlert, CircleCheck, Columns2, ExternalLink, FileSpreadsheet, FileText, Info, Mail, ScanLine, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { connection } from 'next/server';
@@ -98,7 +98,7 @@ const DocumentCard = ({ label, icon: Icon, document }) => {
   );
 };
 
-const ExceptionCard = ({ exception, canApprove, canReview, values = [] }) => {
+const ExceptionCard = ({ exception, canApprove, canReview, values = [], documentsHref }) => {
   const blocking = exception.severity === 'BLOCKING';
   const Icon = blocking ? CircleAlert : Info;
   return (
@@ -108,7 +108,15 @@ const ExceptionCard = ({ exception, canApprove, canReview, values = [] }) => {
         <span className='font-medium text-neutral-900'>{EXCEPTION_LABELS[exception.type] ?? exception.type}</span>
         <Badge tone={blocking ? 'danger' : 'warning'}>{blocking ? 'Blocking' : 'Information'}</Badge>
         {exception.status !== 'OPEN' && <Badge tone='brand'>{exception.status === 'ACCEPTED' ? 'Accepted' : 'Resolved'}</Badge>}
-        {exception.stock_code && <code className='ml-auto font-mono text-xs text-neutral-500'>{exception.stock_code}</code>}
+        <span className='ml-auto flex items-center gap-3'>
+          {exception.stock_code && <code className='font-mono text-xs text-neutral-500'>{exception.stock_code}</code>}
+          {documentsHref && (
+            <Link href={documentsHref} data-track='exception-reports.show-on-documents' className='inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-brand-700 hover:underline'>
+              <Columns2 className='size-3.5' />
+              Show on the documents
+            </Link>
+          )}
+        </span>
       </div>
       <p className='mt-2 text-sm text-neutral-700'>{exception.message}</p>
       {(exception.expected || exception.actual) && (
@@ -229,7 +237,10 @@ const LineTable = ({ rows, flagsFor, hasPo = true }) => (
           return (
             <tr key={row.key} className='align-top'>
               <td className='px-4 py-2.5'>
-                <span className='block font-medium text-neutral-900'>{line.stock_code ?? line.grade ?? line.description}</span>
+                <span className='flex items-center gap-2 font-medium text-neutral-900'>
+                  {row.po && <span className='inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[11px] font-semibold text-neutral-600'>{row.po.line_no}</span>}
+                  {line.stock_code ?? line.grade ?? line.description}
+                </span>
                 <span className='block text-xs text-neutral-500'>{[line.grade, line.gsm && `${number(line.gsm)} GSM`, size(line)].filter(Boolean).join(' · ')}</span>
                 {!row.po && hasPo && <span className='mt-1 block text-xs font-medium text-red-700'>Not on the PO</span>}
               </td>
@@ -322,6 +333,12 @@ const OrderTally = async ({ params }) => {
       : [];
   const assumed = lines.reduce((count, line) => count + ['quantity', 'unit_price'].filter((field) => doubtOf(line, field)?.read && !correctionOf(line.id, field)).length, 0);
 
+  const documentsPage = `/admin/exception-reports/${encodeURIComponent(order.po_number)}/documents`;
+  const itemHref = (exception) => {
+    const poLine = lineById.get(exception.po_line_id);
+    return poLine ? `${documentsPage}?item=${poLine.line_no}` : null;
+  };
+
   const checked = Boolean(order.check_id);
   const byKind = Object.fromEntries(documents.map((document) => [document.kind, document]));
   const hasPo = Boolean(byKind.PO);
@@ -390,8 +407,17 @@ const OrderTally = async ({ params }) => {
         )
         : <div className='mb-6 rounded-xl border border-dashed border-neutral-300 bg-white p-4 text-sm text-neutral-500'>Not checked yet. The check runs once the Sales Contract arrives.</div>}
 
-      {(canReview || (canApprove && order.status === 'CLEARED')) && (
+      {(documents.length > 0 || canReview || (canApprove && order.status === 'CLEARED')) && (
         <div className='-mt-3 mb-6 flex flex-wrap justify-end gap-2'>
+          {documents.length > 0 && (
+            <Link
+              href={documentsPage}
+              data-track='exception-reports.documents-side-by-side'
+              className='inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-50'>
+              <Columns2 className='size-4' />
+              View documents side by side
+            </Link>
+          )}
           {canReview && (
             <Link
               href={`/admin/exception-reports/upload?po=${encodeURIComponent(order.po_number)}`}
@@ -418,7 +444,7 @@ const OrderTally = async ({ params }) => {
         <section className='mb-6'>
           <h2 className='mb-3 text-sm font-semibold text-neutral-900'>Exceptions</h2>
           <ul className='space-y-3'>
-            {lineExceptions.map((exception) => <ExceptionCard key={exception.id} exception={exception} canApprove={canApprove} canReview={canReview} values={valuesFor(exception)} />)}
+            {lineExceptions.map((exception) => <ExceptionCard key={exception.id} exception={exception} canApprove={canApprove} canReview={canReview} values={valuesFor(exception)} documentsHref={itemHref(exception)} />)}
           </ul>
         </section>
       )}
