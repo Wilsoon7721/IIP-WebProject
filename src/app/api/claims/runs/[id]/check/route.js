@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto';
 
 const SOURCE = 'frankfurter (ECB)';
 const API = 'https://api.frankfurter.dev/v1';
+const FX_CONCURRENCY = 4;
+const FX_DEADLINE_MS = 8000;
 
 /** SGD per unit for each date and currency, cached in claims.fx_rates; missing rates are left out */
 const ratesFor = async (sql, wanted) => {
@@ -18,15 +20,21 @@ const ratesFor = async (sql, wanted) => {
   const cached = await sql`SELECT to_char(rate_date, 'YYYY-MM-DD') AS date, currency, sgd_per_unit::float AS rate FROM claims.fx_rates WHERE (to_char(rate_date, 'YYYY-MM-DD') || '|' || currency) = ANY(${keys})`;
   const rates = Object.fromEntries(cached.map(({ date, currency, rate }) => [`${date}|${currency}`, rate]));
 
-  for (const key of keys.filter((item) => !(item in rates))) {
-    const [date, currency] = key.split('|');
-    const response = await fetch(`${API}/${date}?base=${currency}&symbols=SGD`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
-    const rate = (await response?.json().catch(() => null))?.rates?.SGD;
-    if (!response?.ok || typeof rate !== 'number') continue;
+  // A few lookups at a time under one deadline; a rate that doesn't arrive in time is raised on its claim
+  const queue = keys.filter((item) => !(item in rates));
+  const deadline = AbortSignal.timeout(FX_DEADLINE_MS);
+  const lookUp = async () => {
+    for (let key = queue.shift(); key && !deadline.aborted; key = queue.shift()) {
+      const [date, currency] = key.split('|');
+      const response = await fetch(`${API}/${date}?base=${currency}&symbols=SGD`, { signal: AbortSignal.any([deadline, AbortSignal.timeout(5000)]) }).catch(() => null);
+      const rate = await response?.json().then((body) => body?.rates?.SGD, () => null);
+      if (!response?.ok || typeof rate !== 'number') continue;
 
-    rates[key] = rate;
-    await sql`INSERT INTO claims.fx_rates (rate_date, currency, sgd_per_unit, source) VALUES (${date}, ${currency}, ${rate}, ${SOURCE}) ON CONFLICT DO NOTHING`;
-  }
+      rates[key] = rate;
+      await sql`INSERT INTO claims.fx_rates (rate_date, currency, sgd_per_unit, source) VALUES (${date}, ${currency}, ${rate}, ${SOURCE}) ON CONFLICT DO NOTHING`;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(FX_CONCURRENCY, queue.length) }, lookUp));
   return rates;
 };
 
