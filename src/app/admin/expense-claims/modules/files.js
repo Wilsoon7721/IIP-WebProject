@@ -29,7 +29,12 @@ export const pairReceipts = (rows, receipts) => {
   };
 
   const named = receipts.map((receipt) => ({ ...receipt, name: parseFileName(receipt.fileName) }));
-  for (const receipt of named) take(receipt, rows.filter((row) => row.attachmentName && stem(row.attachmentName) === stem(receipt.fileName)));
+  // An attachment name pairs only when it's unique on both sides; otherwise the evidence below decides
+  const attached = (row, receipt) => Boolean(row.attachmentName) && stem(row.attachmentName) === stem(receipt.fileName);
+  for (const receipt of named) {
+    const fits = rows.filter((row) => attached(row, receipt));
+    if (fits.length === 1 && named.filter((other) => attached(fits[0], other)).length === 1) take(receipt, fits);
+  }
 
   // Then by claim ref, strongest evidence first: date and item, date, item, neither. Only a pairing that is the one choice on both sides is made
   const sameRef = (row, receipt) => Boolean(row.claimRef && receipt.name) && row.claimRef.toUpperCase() === receipt.name.claimRef;
