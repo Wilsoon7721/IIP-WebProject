@@ -1,6 +1,7 @@
 import { inflateRawSync } from 'node:zlib';
 
 const MAX_INFLATED = 20 * 1024 * 1024;
+const MAX_WORKBOOK_INFLATED = 40 * 1024 * 1024;
 const MAX_CELLS = 250_000;
 const round = (value, places) => Math.round(value * 10 ** places) / 10 ** places;
 
@@ -73,6 +74,16 @@ export const openXlsx = (buffer) => {
   const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   if (end === -1) throw new Error('Not a zip file');
 
+  // Each entry is capped, and so is the whole workbook, so many small entries can't inflate without limit
+  let inflated = 0;
+  const inflate = (data) => {
+    const remaining = MAX_WORKBOOK_INFLATED - inflated;
+    if (remaining <= 0) throw new Error('Workbook is too large');
+
+    const out = inflateRawSync(data, { maxOutputLength: Math.min(MAX_INFLATED, remaining) });
+    inflated += out.length;
+    return out;
+  };
   const entries = new Map();
   let offset = buffer.readUInt32LE(end + 16);
   for (let index = buffer.readUInt16LE(end + 10); index > 0; index--) {
@@ -80,7 +91,7 @@ export const openXlsx = (buffer) => {
     const name = buffer.toString('utf8', offset + 46, offset + 46 + nameLength);
     const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
     const data = buffer.subarray(start, start + size);
-    entries.set(name, () => (method === 8 ? inflateRawSync(data, { maxOutputLength: MAX_INFLATED }) : data).toString('utf8'));
+    entries.set(name, () => (method === 8 ? inflate(data) : data).toString('utf8'));
     offset += 46 + nameLength + extraLength + commentLength;
   }
 

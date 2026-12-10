@@ -2,7 +2,7 @@ import { readUpload, REPORT_TYPES, reportPrefix, storage, withAwsSession } from 
 import { sheetDate, toAmount } from '@/app/admin/expense-claims/modules/values';
 import { endFlow, logAudit } from '@/lib/audit';
 import { deny, getUser, hasPermission } from '@/lib/permissions';
-import { readCsv, readXlsx } from '@/lib/sheets';
+import { openXlsx, readCsv } from '@/lib/sheets';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { neon } from '@neondatabase/serverless';
 import { randomUUID } from 'node:crypto';
@@ -30,18 +30,24 @@ const roleOf = (header) =>
 
 /** Claim rows from the InfoTech Claim Group Detail Report, found by header names */
 const parseReport = (extension, body) => {
-  let sheets;
-  try {
-    sheets = extension === 'csv' ? [{ name: 'CSV', rows: readCsv(body) }] : readXlsx(body);
-  } catch {
-    return { error: "This report couldn't be opened. Check that it opens in Excel, then upload it again." };
-  }
-
   const isHeader = (row) => {
     const roles = row.map(roleOf);
     return roles.includes('claimRef') && roles.includes('amount');
   };
-  const rows = sheets.find((sheet) => sheet.rows.some(isHeader))?.rows;
+  // Worksheets are read one at a time, stopping at the first with the claims table
+  let rows;
+  try {
+    const sheets = extension === 'csv' ? [{ read: () => readCsv(body) }] : openXlsx(body);
+    for (const sheet of sheets) {
+      const read = sheet.read();
+      if (!read.some(isHeader)) continue;
+
+      rows = read;
+      break;
+    }
+  } catch {
+    return { error: "This report couldn't be opened. Check that it opens in Excel, then upload it again." };
+  }
   if (!rows) return { error: 'No claim reference and amount columns were found on any sheet. Is this the Claim Group Detail Report?' };
 
   const headerIndex = rows.findIndex(isHeader);
