@@ -30,10 +30,23 @@ export const pairReceipts = (rows, receipts) => {
 
   const named = receipts.map((receipt) => ({ ...receipt, name: parseFileName(receipt.fileName) }));
   for (const receipt of named) take(receipt, rows.filter((row) => row.attachmentName && stem(row.attachmentName) === stem(receipt.fileName)));
-  for (const receipt of named.filter((item) => !pairs.has(item.key) && item.name)) {
-    const sameRef = rows.filter((row) => row.claimRef && row.claimRef.toUpperCase() === receipt.name.claimRef);
-    const ranked = sameRef.toSorted((a, b) => Number(b.receiptDate === receipt.name.date) - Number(a.receiptDate === receipt.name.date) || overlap(b.claimName, receipt.name.item) - overlap(a.claimName, receipt.name.item));
-    take(receipt, ranked);
+
+  // Then by claim ref, strongest evidence first: date and item, date, item, neither. Only a pairing that is the one choice on both sides is made
+  const sameRef = (row, receipt) => Boolean(row.claimRef && receipt.name) && row.claimRef.toUpperCase() === receipt.name.claimRef;
+  const strength = (row, receipt) => (row.receiptDate && row.receiptDate === receipt.name.date ? 2 : 0) + (overlap(row.claimName, receipt.name.item) ? 1 : 0);
+  for (const tier of [3, 2, 1, 0]) {
+    for (let paired = true; paired;) {
+      paired = false;
+      const open = named.filter((receipt) => !pairs.has(receipt.key) && receipt.name);
+      for (const receipt of open) {
+        const fits = rows.filter((row) => !used.has(row.key) && sameRef(row, receipt) && strength(row, receipt) === tier);
+        const best = rows.filter((row) => !used.has(row.key) && sameRef(row, receipt)).every((row) => strength(row, receipt) <= tier);
+        if (fits.length !== 1 || !best) continue;
+
+        const rivals = open.filter((other) => !pairs.has(other.key) && sameRef(fits[0], other) && strength(fits[0], other) >= tier);
+        if (rivals.length === 1) paired = take(receipt, fits) || paired;
+      }
+    }
   }
 
   return {
