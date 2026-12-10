@@ -225,7 +225,7 @@ export const parseTextract = (blocks, { kind, hasText, aliases }) => {
       const quantityValue = toNumber(textOf(at('quantity')));
       const unnamed = !description && !textOf(at('code'));
       const totalRow = unnamed
-        && (Object.values(cells).some((cell) => /\bTOTALS?\b/i.test(textOf(cell))) || (lines.length > 1 && quantityValue != null && Math.abs(quantityValue - quantities) < 0.001));
+        && (Object.values(cells).some((cell) => /\bTOTALS?\b/i.test(textOf(cell))) || (lines.length > 1 && !textOf(at('price')) && quantityValue != null && Math.abs(quantityValue - quantities) < 0.001));
       if (SUMMARY.test(label) || totalRow) {
         if (roles.amount && textOf(at('amount'))) {
           const total = field('amount', 'total', 'Contract total');
