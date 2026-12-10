@@ -71,12 +71,15 @@ export const extractReceipt = (lines, { source, pages = 1, fileDate = null }) =>
   const mixed = !totalCurrency && found.length > 1;
   const currencyLine = clean.find((line) => currencyIn(line.text) === currencyCode) ?? total?.line;
 
-  const taxIndex = clean.findLastIndex((line) => TAX.test(line.text) && !NOT_TAX_AMOUNT.test(line.text) && valueNear(clean, clean.indexOf(line)));
-  const tax = taxIndex === -1 ? null : valueNear(clean, taxIndex);
+  // "TOTAL INCL GST" is the total, so a total line never counts as the tax amount
+  const isTotal = (line) => TOTAL.test(line.text) && !NOT_TOTAL.test(line.text);
+  const taxIndex = clean.findLastIndex((line) => TAX.test(line.text) && !NOT_TAX_AMOUNT.test(line.text) && !isTotal(line) && valueNear(clean, clean.indexOf(line)));
+  const taxFound = taxIndex === -1 ? null : valueNear(clean, taxIndex);
+  const tax = taxFound && !(total && taxFound.line === total.line) ? taxFound : null;
   const taxLine = taxIndex === -1 ? '' : clean[taxIndex].text;
   const taxKind = !taxLine ? null : /\bGST\b/i.test(taxLine) ? 'GST' : /\bVAT\b/i.test(taxLine) ? 'VAT' : 'TAX';
   const rate = taxLine.match(/(\d{1,2}(?:\.\d+)?)\s*%/)?.[1];
-  const inclusive = /INCL(USIVE|\.|UDED|UDING)?\b|INCLUSIVE\s*OF/i.test(taxLine) || /(PRICES?|AMOUNTS?|ALL)[^.]*INCL(USIVE|UDE)?[^.]*\b(GST|TAX)/i.test(text);
+  const inclusive = /INCL(USIVE|\.|UDED|UDING)?\b|INCLUSIVE\s*OF/i.test(taxLine) || Boolean(total && /INCL[A-Z.]*\s*(OF\s*)?(GST|TAX)/i.test(total.line.text)) || /(PRICES?|AMOUNTS?|ALL)[^.]*INCL(USIVE|UDE)?[^.]*\b(GST|TAX)/i.test(text);
   const taxId = (raw) => [raw, raw.slice(0, 2) + raw.slice(2).replaceAll('O', '0')].find((id) => SG_TAX_ID.test(id));
   const idOf = (pattern) => clean.map((line) => line.text.toUpperCase().replaceAll('©', '0').match(pattern)?.[1]?.replaceAll('-', '')).map((id) => id && taxId(id)).find(Boolean) ?? null;
   const gstNumber = idOf(GST_NUMBER);
