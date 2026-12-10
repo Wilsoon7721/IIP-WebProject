@@ -1,5 +1,6 @@
 import { notifications, storage } from '@/app/admin/exception-reports/modules/aws';
 import { collectReading } from '@/app/admin/exception-reports/modules/collect';
+import { collectExpense } from '@/app/admin/expense-claims/modules/expense';
 import { logAudit, startFlow } from '@/lib/audit';
 import { readSnsMessage } from '@/lib/sns';
 import { neon } from '@neondatabase/serverless';
@@ -34,6 +35,13 @@ const textractJobDone = async (request) => {
       if (!ok) return Response.json({ error: 'Temporary collection failure' }, { status: 502 });
     }
   }
+  if (job.API === 'StartExpenseAnalysis') {
+    const [receipt] = await sql`SELECT id, read_flow_id, textract_job_id, uploaded_by, to_char(file_date, 'YYYY-MM-DD') AS file_date FROM claims.receipts WHERE textract_job_id = ${job.JobId} AND read_status = 'READING'`;
+    if (receipt) {
+      const ok = await collectExpense(sql, receipt, receipt.uploaded_by).then(() => true, () => false);
+      if (!ok) return Response.json({ error: 'Temporary collection failure' }, { status: 502 });
+    }
+  }
 
   return ignored();
 };
@@ -50,7 +58,7 @@ const keyUsed = async (request) => {
   const sql = neon(process.env.DATABASE_URL);
   const caller = detail.userIdentity?.arn ?? detail.userIdentity?.type ?? 'unknown';
   const [, role, session] = caller.match(ROLE_SESSION) ?? [];
-  if (role && role === process.env.REPORTS_ROLE_ARN?.split('/').pop() && UUID.test(session)) {
+  if (role && [process.env.REPORTS_ROLE_ARN, process.env.CLAIMS_ROLE_ARN].some((arn) => arn?.split('/').pop() === role) && UUID.test(session)) {
     const [flow] = await sql`SELECT 1 FROM observatory.flows WHERE id = ${session}`;
     if (flow) return ignored();
   }
@@ -62,6 +70,8 @@ const keyUsed = async (request) => {
   const key = objectArn.slice(bucketArn.length);
   const segment = key.match(/^documents\/([^/]+)\//)?.[1];
   const uploadId = UUID.test(segment ?? '') ? segment : null;
+  const receiptSegment = key.match(/^claims\/([^/]+)\//)?.[1];
+  const receiptId = UUID.test(receiptSegment ?? '') ? receiptSegment : null;
   const flow = startFlow(sql, 'reports.aws-alert', { status: 'failed' });
   await sql.transaction([
     flow.query,
@@ -69,7 +79,7 @@ const keyUsed = async (request) => {
       flowId: flow.id,
       action: 'KMS_KEY_USED_OUTSIDE_APP',
       outcome: 'failure',
-      resource: uploadId ? { table: 'reports.uploads', id: uploadId } : null,
+      resource: uploadId ? { table: 'reports.uploads', id: uploadId } : receiptId ? { table: 'claims.receipts', id: receiptId } : null,
       diff: { caller: { to: caller }, event: { to: detail.eventName }, object: { to: key }, event_time: { to: detail.eventTime }, event_id: { to: eventId } }
     })
   ]);

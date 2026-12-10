@@ -31,3 +31,7 @@ eslint.config.mjs                @Wilsoon7721
 /src/app/api/reports/             @Wilsoon7721
 /src/lib/sns.js                   @Wilsoon7721
 
+# Expense Claims
+/src/app/admin/expense-claims/    @Wilsoon7721
+/src/app/api/claims/              @Wilsoon7721
+
