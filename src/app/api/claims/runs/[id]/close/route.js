@@ -17,9 +17,23 @@ export const POST = async (request, { params }) => {
   if (!run) return Response.json({ error: 'Run not found' }, { status: 404 });
   if (run.status !== 'CLEARED') return Response.json({ error: run.status === 'CLOSED' ? 'This run is already closed' : 'Accept or fix every open flag before closing the run' }, { status: 409 });
 
-  await sql.transaction([
-    sql`UPDATE claims.runs SET status = 'CLOSED', closed_at = now(), closed_by = ${user.id} WHERE id = ${id} AND status = 'CLEARED'`,
-    ...auditAction(sql, user, { type: 'claims.close', action: 'CLAIM_RUN_CLOSED', resource, diff: { status: { from: run.status, to: 'CLOSED' } } })
-  ]);
+  // Locked, then checked again, so the audit is only written when the run really closes
+  const closed = await sql
+    .transaction([
+      sql`SELECT 1 FROM claims.runs WHERE id = ${id} FOR UPDATE`,
+      sql`SELECT (CASE WHEN status = 'CLEARED' THEN '0' ELSE 'not cleared' END)::int FROM claims.runs WHERE id = ${id}`,
+      sql`UPDATE claims.runs SET status = 'CLOSED', closed_at = now(), closed_by = ${user.id} WHERE id = ${id}`,
+      ...auditAction(sql, user, { type: 'claims.close', action: 'CLAIM_RUN_CLOSED', resource, diff: { status: { from: run.status, to: 'CLOSED' } } })
+    ])
+    .then(
+      () => true,
+      (error) => {
+        if (!String(error?.message).includes('not cleared')) throw error;
+
+        return false;
+      }
+    );
+  if (!closed) return Response.json({ error: 'The run changed and has open flags again. Reload the page.' }, { status: 409 });
+
   return Response.json({ id, status: 'CLOSED' });
 };
