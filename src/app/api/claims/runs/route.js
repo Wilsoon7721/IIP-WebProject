@@ -121,7 +121,7 @@ export const POST = async (request) => {
   const sql = neon(process.env.DATABASE_URL);
   return withAwsSession(sql, user, { type: 'claims.run', prefix: reportPrefix(id), resource }, async ({ flowId, s3 }) => {
     await s3.send(new PutObjectCommand({ Bucket: storage.bucket, Key: key, Body: upload.body, ContentType: upload.type.mime }));
-    const [run] = await sql.transaction([
+    const [[run], inserted] = await sql.transaction([
       sql`INSERT INTO claims.runs (id, created_by, flow_id, report_file_name, report_storage_key, claim_count) VALUES (${id}, ${user.id}, ${flowId}, ${upload.fileName}, ${key}, ${report.items.length}) RETURNING number`,
       sql`
         INSERT INTO claims.claim_items (run_id, row_number, staff_id, staff_name, claim_name, claim_code, claim_ref, receipt_date, approval_date, amount, gst_amount, attachment_name)
@@ -129,14 +129,12 @@ export const POST = async (request) => {
         FROM jsonb_to_recordset(${
         JSON.stringify(report.items)
       }::jsonb) AS x("rowNumber" int, "staffId" text, "staffName" text, "claimName" text, "claimCode" text, "claimRef" text, "receiptDate" date, "approvalDate" date, amount numeric, "gstAmount" numeric, "attachmentName" text)
+        RETURNING id, row_number, staff_id, staff_name, claim_name, claim_code, claim_ref, to_char(receipt_date, 'YYYY-MM-DD') AS receipt_date, amount::float, gst_amount::float, attachment_name
       `,
       logAudit(sql, { flowId, action: 'CLAIM_RUN_STARTED', userId: user.id, resource, diff: { report: { to: upload.fileName }, claims: { to: report.items.length } } }),
       endFlow(sql, flowId, 'succeeded')
     ]);
-    const items = await sql`
-      SELECT id, row_number, staff_id, staff_name, claim_name, claim_code, claim_ref, to_char(receipt_date, 'YYYY-MM-DD') AS receipt_date, amount::float, gst_amount::float, attachment_name
-      FROM claims.claim_items WHERE run_id = ${id} ORDER BY row_number
-    `;
-    return Response.json({ id, number: run[0].number, items, missingColumns: report.missing }, { status: 201 });
+    const items = inserted.toSorted((a, b) => a.row_number - b.row_number);
+    return Response.json({ id, number: run.number, items, missingColumns: report.missing }, { status: 201 });
   }).catch(() => Response.json({ error: "The report couldn't be stored. Please try again." }, { status: 502 }));
 };
