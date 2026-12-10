@@ -107,6 +107,7 @@ const Navigation = ({ permissions, pending, collapsed, onToggle, onNavigate }) =
 const UserCard = ({ user, pending, onNavigate }) => {
   const [copied, setCopied] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const timer = useRef(null);
 
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -190,9 +191,13 @@ const UserCard = ({ user, pending, onNavigate }) => {
           disabled={signingOut}
           onClick={async () => {
             setSigningOut(true);
+            setSignOutFailed(false);
             await Promise.race([flush(), new Promise((resolve) => setTimeout(resolve, 3000))]);
             const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
-            if (!response?.ok) return setSigningOut(false);
+            if (!response?.ok) {
+              setSignOutFailed(true);
+              return setSigningOut(false);
+            }
 
             clearAllTasks();
             window.location.href = '/login';
@@ -204,6 +209,11 @@ const UserCard = ({ user, pending, onNavigate }) => {
           <LogOut className='size-4' />
         </button>
       </div>
+      {signOutFailed && (
+        <p role='alert' className='mt-1.5 px-1 text-xs text-red-700'>
+          Couldn't sign out. Try again.
+        </p>
+      )}
     </div>
   );
 };
