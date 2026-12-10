@@ -50,7 +50,7 @@ const cleanCorrections = (input, receiptIds) => {
 };
 
 /** Pairs, checks and saves a run in one transaction, taking values as read unless corrected; returns the counts */
-const runCheck = async (sql, user, runId, corrections = {}) => {
+const runCheck = async (sql, user, runId, version, corrections = {}) => {
   const [items, receipts, rules, [settings], earlier] = await Promise.all([
     sql`SELECT id, staff_id, claim_name, claim_code, claim_ref, to_char(receipt_date, 'YYYY-MM-DD') AS receipt_date, amount::float, gst_amount::float, attachment_name FROM claims.claim_items WHERE run_id = ${runId} ORDER BY row_number`,
     sql`SELECT id, file_name, content_hash, claim_ref, staff_id, to_char(file_date, 'YYYY-MM-DD') AS file_date, item_name, read_status, reading, corrections FROM claims.receipts WHERE run_id = ${runId} ORDER BY uploaded_at`,
@@ -86,7 +86,8 @@ const runCheck = async (sql, user, runId, corrections = {}) => {
   const flow = startFlow(sql, 'claims.check', { userId: user.id, parentFlowId: user.parent_flow_id ?? null, status: 'succeeded' });
   const resource = { table: 'claims.runs', id: runId };
   const updates = checked.map((receipt) => ({ id: receipt.id, claim_item_id: receipt.claim_item_id, corrections: receipt.corrections }));
-  await sql.transaction([
+  const written = await sql.transaction([
+    sql`SELECT (CASE WHEN status = 'CLOSED' OR checked_at::text IS DISTINCT FROM ${version} THEN 'run changed' ELSE '0' END)::int FROM claims.runs WHERE id = ${runId} FOR UPDATE`,
     flow.query,
     ...changes.map(({ receipt, field, from, to }) =>
       logAudit(sql, { flowId: flow.id, action: 'RECEIPT_VALUE_CORRECTED', userId: user.id, resource: { table: 'claims.receipts', id: receipt.id }, diff: { [field]: { from: from == null ? null : String(from), to } } })
@@ -115,7 +116,12 @@ const runCheck = async (sql, user, runId, corrections = {}) => {
         corrected_values: { to: changes.length }
       }
     })
-  ]);
+  ]).then(() => true, (error) => {
+    if (String(error?.message).includes('run changed')) return false;
+
+    throw error;
+  });
+  if (!written) return { error: 'This run changed while it was being checked. Reload the page and try again.', status: 409 };
 
   return { status, checked: items.length, receipts: receipts.length, blocking: count('BLOCKING'), warnings: count('WARNING'), info: count('INFO'), accepted: flags.length - open.length };
 };
@@ -129,13 +135,13 @@ export const POST = async (request, { params }) => {
   if (!hasPermission(user, 'claims.review')) return deny(user, { type: 'claims.check', permission: 'claims.review', resource: { table: 'claims.runs', id } });
 
   const sql = neon(process.env.DATABASE_URL);
-  const [run] = await sql`SELECT status, ARRAY(SELECT r.id::text FROM claims.receipts r WHERE r.run_id = ${id}) AS receipt_ids FROM claims.runs WHERE id = ${id}`;
+  const [run] = await sql`SELECT status, checked_at::text AS version, ARRAY(SELECT r.id::text FROM claims.receipts r WHERE r.run_id = ${id}) AS receipt_ids FROM claims.runs WHERE id = ${id}`;
   if (!run) return Response.json({ error: 'Run not found' }, { status: 404 });
   if (run.status === 'CLOSED') return Response.json({ error: 'This run is closed' }, { status: 409 });
 
   const body = await request.json().catch(() => null);
-  const result = await runCheck(sql, user, id, cleanCorrections(body?.corrections, run.receipt_ids));
-  if (result.error) return Response.json({ error: result.error }, { status: 422 });
+  const result = await runCheck(sql, user, id, run.version, cleanCorrections(body?.corrections, run.receipt_ids));
+  if (result.error) return Response.json({ error: result.error }, { status: result.status ?? 422 });
 
   return Response.json(result);
 };
