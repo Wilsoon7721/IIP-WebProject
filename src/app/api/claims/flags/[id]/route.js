@@ -35,6 +35,7 @@ export const PATCH = async (request, { params }) => {
           WHEN r.status = 'CLOSED' THEN 'conflict: This run is closed'
           WHEN f.check_id IS DISTINCT FROM (SELECT c.id FROM claims.checks c WHERE c.run_id = r.id ORDER BY c.ran_at DESC LIMIT 1) THEN 'conflict: A newer check has replaced this flag'
           WHEN f.status = ${status} THEN 'conflict: This flag is already ' || lower(${status})
+          WHEN f.status IS DISTINCT FROM ${flag.status}::claims.flag_status OR f.resolution_note IS DISTINCT FROM ${flag.resolution_note} THEN 'conflict: Someone else changed this flag. Reload the page to see it'
           ELSE '0' END)::int
         FROM claims.flags f JOIN claims.runs r ON r.id = f.run_id WHERE f.id = ${id}
       `,
