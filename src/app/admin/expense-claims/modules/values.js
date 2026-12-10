@@ -8,11 +8,11 @@ export const money = (value, currency = 'SGD') => (value == null ? '-' : `${curr
 /** Returns a money amount from text such as "S$1,234.50" or "(12.00)" */
 export const toAmount = (text) => {
   const cleaned = String(text ?? '').toUpperCase().replace(/[A-Z$€£¥\s]/g, '');
-  const negative = /^\(.*\)$|^-/.test(cleaned);
-  const digits = cleaned.replace(/[()-]/g, '');
-  if (!/^\d{1,3}(,\d{3})+(\.\d+)?$|^\d+(\.\d+)?$/.test(digits)) return null;
+  // A minus only leads, and brackets wrap the whole amount, so "12-34" isn't read as 1234
+  const match = cleaned.match(/^(-?)(\(?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(\)?)$/);
+  if (!match || match[2] !== (match[4] && '(') || (match[1] && match[2])) return null;
 
-  return round2(Number(digits.replaceAll(',', '')) * (negative ? -1 : 1));
+  return round2(Number(match[3].replaceAll(',', '')) * (match[1] || match[2] ? -1 : 1));
 };
 
 const isoDate = (year, month, day) => {
