@@ -1,6 +1,6 @@
 import { PAGE_COST_USD, receiptPrefix, withAwsSession } from '@/app/admin/expense-claims/modules/aws';
 import { extractReceipt } from '@/app/admin/expense-claims/modules/receipt';
-import { findDate, toAmount } from '@/app/admin/expense-claims/modules/values';
+import { dateIsAmbiguous, findDate, toAmount } from '@/app/admin/expense-claims/modules/values';
 import { endFlow, logAudit } from '@/lib/audit';
 import { GetExpenseAnalysisCommand } from '@aws-sdk/client-textract';
 
@@ -27,7 +27,17 @@ const parseExpense = (result, { fileDate = null } = {}) => {
     const confidence = Math.round(Math.min(best.ValueDetection.Confidence, best.Type.Confidence ?? 100));
     const polygon = best.ValueDetection.Geometry?.Polygon ?? field.polygon;
     const route = confidence < 90 ? 'confirm' : field.reason && field.id !== 'gst' ? 'confirm' : 'accept';
-    return { ...field, read, value, confidence, polygon, page: best.PageNumber ?? field.page, route, reason: route === 'confirm' ? (field.reason ?? 'Low confidence in this value') : undefined };
+    return {
+      ...field,
+      read,
+      value,
+      confidence,
+      polygon,
+      ...(field.id === 'date' && { ambiguous: dateIsAmbiguous(read) }),
+      page: best.PageNumber ?? field.page,
+      route,
+      reason: route === 'confirm' ? (field.reason ?? 'Low confidence in this value') : undefined
+    };
   });
 
   const currency = summary.map((item) => item.Currency?.Code).find(Boolean)?.toUpperCase();

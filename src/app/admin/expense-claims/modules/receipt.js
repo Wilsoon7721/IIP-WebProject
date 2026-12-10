@@ -1,4 +1,4 @@
-import { findDate, round2, toAmount } from './values';
+import { dateIsAmbiguous, findDate, round2, toAmount } from './values';
 
 const CONFIRM_BELOW = 90;
 const ESCALATE_BELOW = 60;
@@ -103,7 +103,12 @@ export const extractReceipt = (lines, { source, pages = 1, fileDate = null }) =>
 
   const fields = [
     routeField(field('total', 'Total paid', corroborate(total, addsUp), { reason: total?.reason, checked: addsUp ? 'Adds up from the lines above it' : undefined })),
-    routeField(field('date', 'Receipt date', corroborate(date && { ...date, read: date.line.text }, date?.value === fileDate), { checked: date?.value && date.value === fileDate ? 'Matches the date in the file name' : undefined })),
+    routeField(
+      field('date', 'Receipt date', corroborate(date && { ...date, read: date.line.text }, date?.value === fileDate), {
+        checked: date?.value && date.value === fileDate ? 'Matches the date in the file name' : undefined,
+        ambiguous: Boolean(date) && dateIsAmbiguous(date.line.text)
+      })
+    ),
     routeField(
       field('currency', 'Currency', { value: currencyCode, line: { ...currencyLine, confidence: explicitCurrency ? 99 : 0 }, read: currencyLine?.text ?? currencyCode }, {
         reason: mixed
@@ -148,6 +153,7 @@ export const valuesOf = (reading, corrections = {}) => {
     date: of('date') || null,
     currency: of('currency') || 'SGD',
     gst: gst == null || gst === '' ? null : Number(gst),
+    dateAmbiguous: !('date' in corrections) && Boolean(reading?.fields?.find((item) => item.id === 'date')?.ambiguous),
     taxKind: 'gst' in corrections && Number(corrections.gst) > 0 ? 'GST' : (reading?.taxKind ?? null),
     gstRate: reading?.gstRate ?? null,
     gstInclusive: reading?.gstInclusive ?? false,

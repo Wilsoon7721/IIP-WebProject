@@ -75,7 +75,8 @@ export const checkRun = ({ items, receipts, rules, tolerancePct, rates, earlier 
     }
 
     const date = receipt.date ?? receipt.file_date;
-    if (date && item.receipt_date && !sameDate(date, item.receipt_date)) flag('DATE_MISMATCH', 'WARNING', { field: 'receipt_date', expected: item.receipt_date, actual: date, message: "The receipt's date doesn't match the date in the report." });
+    if (date && item.receipt_date && !sameDate(date, item.receipt_date, Boolean(receipt.date) && receipt.dateAmbiguous))
+      flag('DATE_MISMATCH', 'WARNING', { field: 'receipt_date', expected: item.receipt_date, actual: date, message: "The receipt's date doesn't match the date in the report." });
 
     const claimed = Number(item.amount);
     if (receipt.currency !== 'SGD') {

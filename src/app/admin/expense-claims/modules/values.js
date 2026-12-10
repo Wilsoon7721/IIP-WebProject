@@ -44,6 +44,15 @@ export const findDate = (text) => {
   return null;
 };
 
+/** Whether the date `findDate` reads from text could be day and month either way round, such as 03/04/2026 */
+export const dateIsAmbiguous = (text) => {
+  const upper = String(text ?? '').toUpperCase();
+  if (/\b20\d{2}-\d{1,2}-\d{1,2}\b/.test(upper)) return false;
+
+  const [a, b] = (upper.match(/\b(\d{1,2})[/.-](\d{1,2})[/.-](?:\d{4}|\d{2})\b/) ?? []).slice(1).map(Number);
+  return Boolean(a && b) && a <= 12 && b <= 12 && a !== b;
+};
+
 /** A spreadsheet date: an Excel serial or any date */
 export const sheetDate = (value) => {
   const text = String(value ?? '').trim();
@@ -52,6 +61,7 @@ export const sheetDate = (value) => {
   return findDate(text);
 };
 
-export const sameDate = (a, b) => a === b || (Boolean(a && b) && a.slice(0, 4) === b.slice(0, 4) && a.slice(5, 7) === b.slice(8, 10) && a.slice(8, 10) === b.slice(5, 7));
+/** Equal dates, or day and month swapped when `ambiguous` says the first was read from such a date */
+export const sameDate = (a, b, ambiguous = false) => a === b || (ambiguous && Boolean(a && b) && a.slice(0, 4) === b.slice(0, 4) && a.slice(5, 7) === b.slice(8, 10) && a.slice(8, 10) === b.slice(5, 7));
 
 export const displayDate = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '-');
