@@ -2,7 +2,7 @@
 
 import AuthPage from '@/components/auth/AuthPage';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CircleAlert, Eye, EyeOff, LinkIcon, Loader2 } from 'lucide-react';
+import { CircleAlert, Eye, EyeOff, LinkIcon, Loader2, RotateCw } from 'lucide-react';
 import Link from 'next/link';
 import { Suspense, use, useEffect, useState } from 'react';
 
@@ -26,14 +26,38 @@ const CompleteAccount = ({ params }) => {
   const [pending, setPending] = useState(false);
   const [showPasswords, setShowPasswords] = useState(false);
 
+  const [attempt, setAttempt] = useState(0);
+
+  // A link that isn't valid is told apart from a server that couldn't be reached, which can be retried
   useEffect(() => {
     fetch(`/api/auth/invite/${encodeURIComponent(token)}`)
-      .then((response) => (response.ok ? response.json() : null))
-      .catch(() => null)
+      .then((response) => (response.ok ? response.json() : response.status >= 500 ? { unreachable: true } : null))
+      .catch(() => ({ unreachable: true }))
       .then(setInvite);
-  }, [token]);
+  }, [token, attempt]);
 
   if (invite === undefined) return skeleton;
+  if (invite?.unreachable)
+    return (
+      <div role='alert' className='text-center'>
+        <span className='mx-auto grid size-12 place-items-center rounded-full bg-red-50 text-red-600'>
+          <CircleAlert className='size-5' />
+        </span>
+        <h2 className='mt-4 text-xl font-semibold text-neutral-900'>The invite couldn't be loaded</h2>
+        <p className='mt-2 text-sm text-neutral-500'>The server couldn't be reached. Check your connection and try again.</p>
+        <button
+          type='button'
+          data-track='invite.retry'
+          onClick={() => {
+            setInvite(undefined);
+            setAttempt((count) => count + 1);
+          }}
+          className='mt-6 inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-700'>
+          <RotateCw className='size-4' />
+          Try again
+        </button>
+      </div>
+    );
   if (!invite)
     return (
       <div className='text-center'>
