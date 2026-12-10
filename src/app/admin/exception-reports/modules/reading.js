@@ -236,7 +236,10 @@ export const parseTextract = (blocks, { kind, hasText, aliases }) => {
 
         continue;
       }
-      if (!textOf(at('quantity')) || !looksLikeLine(textOf(at('quantity')), textOf(at('price')), textOf(at('amount')))) continue;
+
+      // A row with a stock code or a paper spec is an item even if its numbers can't be read; the check asks for them
+      const identified = Boolean(textOf(at('code'))) || /\d\s*GSM\b/i.test(description);
+      if (!identified && (!textOf(at('quantity')) || !looksLikeLine(textOf(at('quantity')), textOf(at('price')), textOf(at('amount'))))) continue;
 
       const n = lines.length + 1;
       const quantity = field('quantity', n, `Line ${n} quantity`);
