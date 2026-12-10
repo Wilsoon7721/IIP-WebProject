@@ -23,6 +23,10 @@ export const loadOrderState = async (sql, orderId) => {
   return { documents: Object.fromEntries(current.map((document) => [document.kind, document])), previous };
 };
 
+/** Locks the order for the transaction, and fails it if the order moved on since `version` was read */
+export const orderGuard = (sql, orderId, version) => sql`SELECT (CASE WHEN status = 'SENT_TO_ERP' OR updated_at::text IS DISTINCT FROM ${version} THEN 'order changed' ELSE '0' END)::int FROM reports.orders WHERE id = ${orderId} FOR UPDATE`;
+export const isOrderChanged = (error) => String(error?.message).includes('order changed');
+
 /** Checks the documents, keeping earlier acceptances, and works out the order's status */
 export const runCheck = (documents, previous) => {
   const result = checkOrder(documents);

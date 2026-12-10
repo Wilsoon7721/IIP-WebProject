@@ -1,4 +1,4 @@
-import { checkWrites, loadOrderState, runCheck } from '@/app/admin/exception-reports/modules/check';
+import { checkWrites, isOrderChanged, loadOrderState, orderGuard, runCheck } from '@/app/admin/exception-reports/modules/check';
 import { logAudit, startFlow } from '@/lib/audit';
 import { deny, getUser, hasPermission } from '@/lib/permissions';
 import { neon } from '@neondatabase/serverless';
@@ -58,7 +58,7 @@ export const POST = async (request) => {
     if (upload.reading.poNumber && upload.reading.poNumber !== poNumber) return bad(`${upload.file_name} is for PO ${upload.reading.poNumber}, not PO ${poNumber}`);
   }
 
-  const [order] = await sql`SELECT id, status::text AS status, supplier_name FROM reports.orders WHERE po_number = ${poNumber}`;
+  const [order] = await sql`SELECT id, status::text AS status, supplier_name, updated_at::text AS version FROM reports.orders WHERE po_number = ${poNumber}`;
   if (order?.status === 'SENT_TO_ERP') return bad('This order has already been sent to the ERP', 409);
 
   const [{ documents, previous }, revisions] = order
@@ -90,7 +90,8 @@ export const POST = async (request) => {
   const supplier = order?.supplier_name ?? party('PO') ?? party('SC') ?? party('REORDER') ?? 'Unknown supplier';
   const flow = startFlow(sql, 'reports.submit', { userId: user.id, parentFlowId: user.parent_flow_id, status: 'succeeded' });
 
-  await sql.transaction([
+  const written = await sql.transaction([
+    ...(order ? [orderGuard(sql, order.id, order.version)] : []),
     flow.query,
     order
       ? sql`UPDATE reports.orders SET status = ${status}, updated_at = now() WHERE id = ${orderId}`
@@ -120,7 +121,12 @@ export const POST = async (request) => {
         status: { from: order?.status ?? null, to: status }
       }
     })
-  ]);
+  ]).then(() => true, (error) => {
+    if (isOrderChanged(error)) return false;
+
+    throw error;
+  });
+  if (!written) return bad(`PO ${poNumber} changed while these documents were being saved. Try again.`, 409);
 
   return Response.json(
     { poNumber, status, checked: check.checked, blocking: result.blocking, open, info: result.info, accepted: check.exceptions.filter((exception) => exception.status === 'ACCEPTED').length, lines: documents.PO?.lines.length ?? 0 },
