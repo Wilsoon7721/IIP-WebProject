@@ -67,14 +67,18 @@ export const collectExpense = async (sql, receipt, userId) => {
     }
     const reading = read ? parseExpense({ ExpenseDocuments: documents, DocumentMetadata: first.DocumentMetadata }, { fileDate: receipt.file_date }) : null;
     const cost = read ? reading.pages * PAGE_COST_USD : 0;
-    const [claimed] = await sql`
-      UPDATE claims.receipts SET read_status = ${read ? 'READ' : 'FAILED'}, read_route = CASE WHEN ${read} THEN 'textract'::claims.read_route ELSE read_route END,
-        reading = COALESCE(${reading && JSON.stringify(reading)}::jsonb, reading), page_count = COALESCE(${reading?.pages ?? null}, page_count), ocr_cost_usd = ocr_cost_usd + ${cost}, read_at = now()
-      WHERE id = ${id} AND read_status = 'READING' RETURNING run_id
-    `;
-    if (claimed)
-      await sql.transaction([
-        sql`UPDATE claims.runs SET paid_pages = paid_pages + ${reading?.pages ?? 0}, ocr_cost_usd = ocr_cost_usd + ${cost} WHERE id = ${claimed.run_id}`,
+    // The reading, the run's paid totals and the audit commit together, and only for the collector that claims the receipt
+    await sql
+      .transaction([
+        sql`
+          WITH claimed AS (
+            UPDATE claims.receipts SET read_status = ${read ? 'READ' : 'FAILED'}, read_route = CASE WHEN ${read} THEN 'textract'::claims.read_route ELSE read_route END,
+              reading = COALESCE(${reading && JSON.stringify(reading)}::jsonb, reading), page_count = COALESCE(${reading?.pages ?? null}, page_count), ocr_cost_usd = ocr_cost_usd + ${cost}, read_at = now()
+            WHERE id = ${id} AND read_status = 'READING' RETURNING id
+          )
+          SELECT (CASE WHEN count(*) = 0 THEN 'already collected' ELSE '0' END)::int FROM claimed
+        `,
+        sql`UPDATE claims.runs SET paid_pages = paid_pages + ${reading?.pages ?? 0}, ocr_cost_usd = ocr_cost_usd + ${cost} WHERE id = (SELECT run_id FROM claims.receipts WHERE id = ${id})`,
         logAudit(sql, {
           flowId,
           action: read ? 'RECEIPT_READ' : 'RECEIPT_READ_FAILED',
@@ -84,7 +88,10 @@ export const collectExpense = async (sql, receipt, userId) => {
           diff: read ? { read_route: { to: 'textract' }, pages: { to: reading.pages }, cost_usd: { to: cost } } : { reason: { to: first.StatusMessage ?? first.JobStatus } }
         }),
         endFlow(sql, flowId, read ? 'succeeded' : 'failed')
-      ]);
+      ])
+      .catch((error) => {
+        if (!String(error?.message).includes('already collected')) throw error;
+      });
 
     return { id, status: read ? 'READ' : 'FAILED', reading, error: read ? undefined : "Textract couldn't read this receipt. Enter the values by hand." };
   });
