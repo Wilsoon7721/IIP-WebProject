@@ -135,8 +135,18 @@ export const checkRun = ({ items, receipts, rules, tolerancePct, rates, earlier 
 };
 
 /** Earlier acceptances carried into a re-check when the same flag comes back */
-export const carryOver = (flags, previous) =>
-  flags.map((flag) => {
-    const match = previous.find((old) => old.status !== 'OPEN' && old.claim_ref === flag.claim_ref && old.type === flag.type && old.field === flag.field && old.expected === flag.expected && old.actual === flag.actual);
-    return match ? { ...flag, status: match.status, resolution_note: match.resolution_note, resolved_by: match.resolved_by, resolved_at: match.resolved_at } : { ...flag, status: 'OPEN' };
+export const carryOver = (flags, previous) => {
+  const used = new Set();
+  const same = (a, b) => (a ?? null) === (b ?? null);
+  return flags.map((flag) => {
+    const index = previous.findIndex((old, at) =>
+      !used.has(at) && old.status !== 'OPEN' && same(old.claim_item_id, flag.claim_item_id) && same(old.receipt_id, flag.receipt_id) && old.type === flag.type && same(old.field, flag.field)
+      && same(old.expected, flag.expected) && same(old.actual, flag.actual)
+    );
+    if (index === -1) return { ...flag, status: 'OPEN' };
+
+    used.add(index);
+    const match = previous[index];
+    return { ...flag, status: match.status, resolution_note: match.resolution_note, resolved_by: match.resolved_by, resolved_at: match.resolved_at };
   });
+};

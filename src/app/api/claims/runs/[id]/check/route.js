@@ -75,8 +75,11 @@ const runCheck = async (sql, user, runId, version, corrections = {}) => {
   const history = earlier.map((receipt) => ({ ...receipt, ...valuesOf(receipt.reading, receipt.corrections ?? {}) }));
   const found = checkRun({ items, receipts: checked, rules, tolerancePct: settings.tolerance, rates, earlier: history });
 
-  const refs = [...new Set(found.map((flag) => flag.claim_ref).filter(Boolean))];
-  const previous = await sql`SELECT claim_ref, type::text, field, expected, actual, status::text, resolution_note, resolved_by, resolved_at FROM claims.flags WHERE status <> 'OPEN' AND claim_ref = ANY(${refs})`;
+  // Decisions come only from this run's latest check, so a flag reverted there stays open
+  const previous = await sql`
+    SELECT claim_item_id, receipt_id, type::text, field, expected, actual, status::text, resolution_note, resolved_by, resolved_at FROM claims.flags
+    WHERE status <> 'OPEN' AND check_id = (SELECT id FROM claims.checks WHERE run_id = ${runId} ORDER BY ran_at DESC LIMIT 1)
+  `;
   const flags = carryOver(found, previous);
   const open = flags.filter((flag) => flag.status === 'OPEN');
   const count = (severity, list = open) => list.filter((flag) => flag.severity === severity).length;
