@@ -6,7 +6,7 @@ import { ChevronRight, CircleAlert, CircleCheck, EyeOff, Info, TriangleAlert } f
 import { usePathname } from 'next/navigation';
 import { Fragment, useState } from 'react';
 import { ROUTES } from '../../RunStatus';
-import { ConfirmAction, FlagActions, ReceiptViewer } from './RunActions';
+import { ConfirmAction, CorrectReceiptValue, FlagActions, ReceiptViewer } from './RunActions';
 
 const FLAG_LABELS = {
   NO_RECEIPT: 'No Receipt',
@@ -43,7 +43,7 @@ const COLUMNS = [
 ];
 
 /** Claims beside their receipts. A row with problems opens to show them */
-const ClaimsTable = ({ rows, canApprove, canReview }) => {
+const ClaimsTable = ({ rows, runId, canApprove, canReview }) => {
   const pathname = usePathname();
   const [expanded, setExpanded] = useState({});
   const [exceptionsOnly, setExceptionsOnly] = useState(false);
@@ -214,6 +214,31 @@ const ClaimsTable = ({ rows, canApprove, canReview }) => {
                                           </span>
                                         ))}
                                     </p>
+                                  )}
+                                  {canReview && flag.values.length > 0 && (
+                                    <div className='mt-2 space-y-1.5'>
+                                      {flag.values.filter((value) => value.doubt || value.corrected).map((value) => (
+                                        <p key={value.field} className='text-xs text-neutral-600'>
+                                          {value.corrected
+                                            ? `The ${value.label} was corrected by hand to ${value.current}.`
+                                            : value.doubt.read
+                                            ? `The ${value.label} was hard to read: Textract read "${value.doubt.read}" (${Math.round(value.doubt.confidence)}% sure).`
+                                            : `The ${value.label} couldn't be read.`}
+                                        </p>
+                                      ))}
+                                      <div className='flex flex-wrap items-start gap-x-3 gap-y-1.5'>
+                                        {flag.values.map((value) => (
+                                          <CorrectReceiptValue
+                                            key={value.field}
+                                            runId={runId}
+                                            receiptId={flag.receiptId}
+                                            field={value.field}
+                                            label={value.label}
+                                            current={value.current}
+                                            prompt={Boolean(value.doubt) && !value.doubt.read} />
+                                        ))}
+                                      </div>
+                                    </div>
                                   )}
                                   {flag.resolution_note && (
                                     <p className='mt-1.5 text-xs text-neutral-500'>

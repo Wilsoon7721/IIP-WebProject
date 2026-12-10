@@ -49,7 +49,7 @@ const cleanCorrections = (input, receiptIds) => {
   );
 };
 
-/** Pairs, checks and saves a run in one transaction; returns the counts */
+/** Pairs, checks and saves a run in one transaction, taking values as read unless corrected; returns the counts */
 const runCheck = async (sql, user, runId, corrections = {}) => {
   const [items, receipts, rules, [settings], earlier] = await Promise.all([
     sql`SELECT id, staff_id, claim_name, claim_code, claim_ref, to_char(receipt_date, 'YYYY-MM-DD') AS receipt_date, amount::float, gst_amount::float, attachment_name FROM claims.claim_items WHERE run_id = ${runId} ORDER BY row_number`,
@@ -60,9 +60,11 @@ const runCheck = async (sql, user, runId, corrections = {}) => {
   ]);
 
   const merged = receipts.map((receipt) => ({ ...receipt, corrections: { ...receipt.corrections, ...corrections[receipt.id] } }));
-  const unanswered = merged.flatMap((receipt) => (receipt.reading?.fields ?? []).filter((field) => field.route !== 'accept' && !(field.id in receipt.corrections)).map((field) => `${receipt.file_name}: ${field.label}`));
-  const unread = merged.filter((receipt) => !receipt.reading && !receipt.corrections.total);
-  if (unanswered.length || unread.length) return { error: `Check every flagged value first (${[...unanswered, ...unread.map((receipt) => `${receipt.file_name}: Total paid`)].slice(0, 3).join('; ')}).` };
+  const changes = receipts.flatMap((receipt) =>
+    Object.entries(corrections[receipt.id] ?? {})
+      .map(([field, to]) => ({ receipt, field, from: receipt.corrections?.[field] ?? receipt.reading?.fields?.find((read) => read.id === field)?.value ?? null, to }))
+      .filter(({ from, to }) => String(from ?? '') !== to)
+  );
 
   const { pairs } = pairReceipts(
     items.map((item) => ({ key: item.id, claimRef: item.claim_ref, receiptDate: item.receipt_date, claimName: item.claim_name, attachmentName: item.attachment_name })),
@@ -86,6 +88,9 @@ const runCheck = async (sql, user, runId, corrections = {}) => {
   const updates = checked.map((receipt) => ({ id: receipt.id, claim_item_id: receipt.claim_item_id, corrections: receipt.corrections }));
   await sql.transaction([
     flow.query,
+    ...changes.map(({ receipt, field, from, to }) =>
+      logAudit(sql, { flowId: flow.id, action: 'RECEIPT_VALUE_CORRECTED', userId: user.id, resource: { table: 'claims.receipts', id: receipt.id }, diff: { [field]: { from: from == null ? null : String(from), to } } })
+    ),
     sql`UPDATE claims.receipts r SET claim_item_id = x.claim_item_id, corrections = x.corrections FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb) AS x(id uuid, claim_item_id uuid, corrections jsonb) WHERE r.id = x.id`,
     sql`INSERT INTO claims.checks (id, run_id, flow_id, run_by, blocking_count, warning_count, info_count) VALUES (${checkId}, ${runId}, ${flow.id}, ${user.id}, ${count('BLOCKING', flags)}, ${count('WARNING', flags)}, ${count('INFO', flags)})`,
     sql`
@@ -107,14 +112,15 @@ const runCheck = async (sql, user, runId, corrections = {}) => {
         warnings: { to: count('WARNING') },
         info: { to: count('INFO') },
         carried_over: { to: flags.length - open.length },
-        corrected_values: { to: Object.values(corrections).reduce((sum, values) => sum + Object.keys(values).length, 0) }
+        corrected_values: { to: changes.length }
       }
     })
   ]);
+
   return { status, checked: items.length, receipts: receipts.length, blocking: count('BLOCKING'), warnings: count('WARNING'), info: count('INFO'), accepted: flags.length - open.length };
 };
 
-/** Saves the reviewer's corrections and checks the run */
+/** Checks the run, saving any values a reviewer corrected */
 export const POST = async (request, { params }) => {
   const { id } = await params;
   if (!UUID.test(id)) return Response.json({ error: 'Run not found' }, { status: 404 });

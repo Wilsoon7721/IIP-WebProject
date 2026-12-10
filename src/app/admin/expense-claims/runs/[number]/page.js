@@ -35,6 +35,9 @@ const longDuration = (from, to) => {
 const completedAt = (from, to) => (dayFormat.format(from) === dayFormat.format(to) ? clockFormat : dayAndClockFormat).format(to);
 
 const FIELD_COLUMNS = { amount: 'amount', gst: 'gst', gst_rate: 'gst', receipt_date: 'date', staff_id: 'ref', total: 'amount' };
+// The receipt values behind each flagged field, which a reviewer can correct from the flag
+const FLAG_VALUES = { amount: ['total', 'currency'], total: ['total', 'currency'], gst: ['gst'], gst_rate: ['gst'], receipt_date: ['date'] };
+const VALUE_LABELS = { total: 'total paid', currency: 'currency', gst: 'GST amount', date: 'receipt date' };
 
 const RunDetail = async ({ params }) => {
   await connection();
@@ -97,6 +100,29 @@ const RunDetail = async ({ params }) => {
     };
   };
 
+  // Values Textract was unsure of are taken as read, and only raised on the flags they cause
+  const doubtOf = (receipt, field) => {
+    if (receipt.corrections && field in receipt.corrections) return null;
+
+    const read = receipt.reading?.fields?.find((candidate) => candidate.id === field);
+    if (!receipt.reading) return field === 'total' ? { read: null, confidence: 0 } : null;
+
+    return read && read.route !== 'accept' ? { read: read.read || null, confidence: read.confidence ?? 0 } : null;
+  };
+  const valuesFor = (flag, receipt) => {
+    if (!receipt || !FLAG_VALUES[flag.field] || flag.status !== 'OPEN') return [];
+
+    const values = valuesOf(receipt.reading, receipt.corrections ?? {});
+    return FLAG_VALUES[flag.field].map((field) => ({
+      field,
+      label: VALUE_LABELS[field],
+      current: values[field] == null ? '' : String(values[field]),
+      doubt: doubtOf(receipt, field),
+      corrected: Boolean(receipt.corrections && field in receipt.corrections)
+    }));
+  };
+  const assumed = receipts.reduce((count, receipt) => count + ['total', 'date', 'currency', 'gst'].filter((field) => doubtOf(receipt, field)?.read).length, 0);
+
   const pairs = [...items.map((item) => ({ item, receipt: byItem.get(item.id) })), ...receipts.filter((receipt) => !receipt.claim_item_id).map((receipt) => ({ item: null, receipt }))];
   const rows = pairs.map(({ item, receipt }) => {
     const values = receipt ? valuesOf(receipt.reading, receipt.corrections ?? {}) : null;
@@ -116,8 +142,10 @@ const RunDetail = async ({ params }) => {
         date: { report: item && displayDate(item.receipt_date), receipt: values?.date ? displayDate(values.date) : null }
       },
       receipt: receipt ? describe(receipt) : null,
-      flags: own.map(({ id, type, severity, status, message, expected, actual, resolution_note, resolver_name, resolved_by, resolved_at }) => ({
+      flags: own.map(({ id, type, severity, status, message, expected, actual, field, resolution_note, resolver_name, resolved_by, resolved_at }) => ({
         id,
+        receiptId: receipt?.id ?? null,
+        values: valuesFor({ field, status }, receipt),
         type,
         severity,
         status,
@@ -165,10 +193,11 @@ const RunDetail = async ({ params }) => {
 
       <div className='mb-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1'>
         <p className='text-sm font-medium text-neutral-900'>{`${plural(items.length, 'claim')} in ${plural(receipts.length, 'receipt')}`}</p>
+        {assumed > 0 && <p className='w-full text-sm text-neutral-600 sm:order-last'>{`${plural(assumed, 'value')} Textract was unsure of ${assumed === 1 ? 'was' : 'were'} taken as read; any that cause a flag are shown on it.`}</p>}
         <p className='text-sm text-neutral-600'>{run.first_checked_at ? `Completed in ${longDuration(run.started_at, run.first_checked_at)} at ${completedAt(run.started_at, run.first_checked_at)}` : 'Not checked yet'}</p>
       </div>
 
-      <ClaimsTable rows={rows} canApprove={canApprove} canReview={canReview} />
+      <ClaimsTable rows={rows} runId={run.id} canApprove={canApprove} canReview={canReview} />
     </>
   );
 };

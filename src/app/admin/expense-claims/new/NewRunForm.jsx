@@ -6,10 +6,11 @@ import { displayDate, money } from '@/app/admin/expense-claims/modules/values';
 import { clearScope, keptRef, keptValue, restoreTasks, setTask, taskOf, useKeptState } from '@/components/BackgroundTasks';
 import { closeFlow, openFlow, settleFlow } from '@/components/Clickstream';
 import { Badge } from '@/components/DataTable';
-import { Button, INPUT } from '@/components/Dialog';
-import DocumentPage, { loadPdf, PAGE_WIDTH, points, renderBlob, renderPages } from '@/components/DocumentPage';
-import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, FileSpreadsheet, FolderOpen, LoaderCircle, Pencil, ReceiptText, Upload, X } from 'lucide-react';
+import { Button } from '@/components/Dialog';
+import { loadPdf } from '@/components/DocumentPage';
+import { ArrowRight, Check, CircleAlert, CircleCheck, FileSpreadsheet, FolderOpen, LoaderCircle, ReceiptText, RotateCw, Upload, X } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ROUTES } from '../RunStatus';
 
@@ -54,24 +55,13 @@ const readInBrowser = async (file, onStage) => {
   return lines.map((line) => line.text).join('').replace(/\s/g, '').length >= MIN_TEXT ? { route: 'pdf_text', lines, pages: Math.min(pdf.numPages, MAX_PAGES) } : null;
 };
 
-const STEPS = ['Add files', 'Pair', 'Read', 'Review', 'Checked'];
+const STEPS = ['Add files', 'Pair', 'Read and check', 'Checked'];
 const RECEIPT_EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg'];
 const MAX_BYTES = 8 * 1024 * 1024;
-const CURRENCIES = ['SGD', 'USD', 'MYR', 'EUR', 'GBP', 'JPY', 'CNY', 'AUD', 'HKD', 'THB', 'IDR'];
-const HIGHLIGHTS = { accept: 'fill-brand-500/10 stroke-brand-500/50', confirm: 'fill-amber-400/30 stroke-amber-500', enter: 'fill-red-500/25 stroke-red-600', done: 'fill-brand-500/25 stroke-brand-600' };
-const BLANK_FIELDS = [
-  { id: 'total', label: 'Total paid', route: 'enter', reason: "The receipt couldn't be read" },
-  { id: 'date', label: 'Receipt date', route: 'enter', reason: "The receipt couldn't be read" },
-  { id: 'currency', label: 'Currency', route: 'confirm', value: 'SGD', read: '' },
-  { id: 'gst', label: 'GST amount', route: 'confirm', value: null, read: '', reason: 'Enter 0 if the receipt shows no GST' }
-];
-const VALID = { total: /^\d[\d,]*(\.\d{1,2})?$/, gst: /^\d[\d,]*(\.\d{1,2})?$/, date: /^20\d{2}-\d{2}-\d{2}$/, currency: /^[A-Z]{3}$/ };
-
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const json = (response) => response?.json().catch(() => null) ?? null;
 const fileSize = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 const extensionOf = (name) => name.split('.').pop().toLowerCase();
-const flaggedOf = (receipt) => (receipt.reading ? receipt.reading.fields.filter((field) => field.route !== 'accept') : BLANK_FIELDS);
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 const filesFromDrop = async (dataTransfer) => {
@@ -99,12 +89,9 @@ const NewRunForm = ({ storageReady }) => {
   const [error, setError] = useKeptState(SCOPE, 'error', null);
   const [progress, setProgress] = useKeptState(SCOPE, 'progress', {});
   const [stored, setStored] = useKeptState(SCOPE, 'stored', {});
-  const [pages, setPages] = useKeptState(SCOPE, 'pages', {});
-  const [drafts, setDrafts] = useKeptState(SCOPE, 'drafts', {});
-  const [answers, setAnswers] = useKeptState(SCOPE, 'answers', {});
-  const [activeField, setActiveField] = useState(null);
   const [result, setResult] = useKeptState(SCOPE, 'result', null);
   const flow = keptRef(SCOPE, 'flow');
+  const router = useRouter();
 
   // A finished run is forgotten once the page is left, so the next visit starts fresh
   useEffect(() => () => {
@@ -154,7 +141,7 @@ const NewRunForm = ({ storageReady }) => {
     return { ...receipt, paidError: 'Textract is taking longer than expected. Enter the values by hand, or read it again from the run page.' };
   };
 
-  /** Waits for every started job, then checks the run or asks for review */
+  /** Waits for every started job, then checks the run with the values as read */
   const finishReading = async (current, read, pending, failed) => {
     const settled = await Promise.all(
       pending.map(async (receipt) => {
@@ -165,20 +152,14 @@ const NewRunForm = ({ storageReady }) => {
         return done;
       })
     );
-    const all = [...read, ...settled];
-    const toCheck = all.reduce((count, receipt) => count + flaggedOf(receipt).length, 0);
-    if (!toCheck && !failed) {
-      setTask(SCOPE, { detail: null, title: `Checking Run #${current.number}...` });
-      return check({}, current);
+    if (!read.length && !settled.length && failed) {
+      setError('No receipts could be uploaded. Check the files and try again.');
+      setTask(SCOPE, null);
+      return setStep('pair');
     }
 
-    setStep('review');
-    setTask(SCOPE, {
-      status: 'done',
-      title: `Receipts read for Run #${current.number}`,
-      detail: [toCheck && `${plural(toCheck, 'value')} to check by hand`, failed && `${plural(failed, 'receipt')} couldn't be uploaded`].filter(Boolean).join(', '),
-      action: 'Review receipts'
-    });
+    setTask(SCOPE, { detail: null, title: `Checking Run #${current.number}...` });
+    return check(current);
   };
 
   const readAll = async () => {
@@ -188,7 +169,7 @@ const NewRunForm = ({ storageReady }) => {
     const read = Object.values(stored);
     const pending = [];
     let failed = 0;
-    setTask(SCOPE, { status: 'running', title: `Reading receipts for Run #${run.number}`, detail: null, action: 'View', doneAction: 'Review receipts', href: HREF, poll: null, done: 0, total: queue.length });
+    setTask(SCOPE, { status: 'running', title: `Reading receipts for Run #${run.number}`, detail: null, action: 'View', doneAction: `Open Run #${run.number}`, href: HREF, poll: null, done: 0, total: queue.length });
     for (const file of queue) {
       setTask(SCOPE, { detail: file.name });
       const update = (state) => setProgress((current) => ({ ...current, [file.name]: state }));
@@ -270,39 +251,17 @@ const NewRunForm = ({ storageReady }) => {
       });
   }, []);
 
-  const storedList = receipts.map((file) => stored[file.name]).filter(Boolean);
-  const toReview = storedList.filter((receipt) => flaggedOf(receipt).length);
-  const answerKey = (receipt, field) => `${receipt.id}:${field.id}`;
-  const unchecked = toReview.reduce((count, receipt) => count + flaggedOf(receipt).filter((field) => !(answerKey(receipt, field) in answers)).length, 0);
   const failedUploads = receipts.filter((file) => progress[file.name]?.error);
 
-  useEffect(() => {
-    for (const receipt of toReview) {
-      if (pages[receipt.id]) continue;
-
-      setPages((current) => ({ ...current, [receipt.id]: 'loading' }));
-      const drawn = receipt.file instanceof Blob
-        ? renderBlob(receipt.file, receipt.file.type || (extensionOf(receipt.file.name) === 'pdf' ? 'application/pdf' : 'image/jpeg'))
-        : renderPages(`/api/claims/receipts/${receipt.id}/file`, flow.current);
-      drawn
-        .then((rendered) => setPages((current) => ({ ...current, [receipt.id]: rendered })))
-        .catch(() => setPages((current) => ({ ...current, [receipt.id]: 'error' })));
-    }
-  }, [toReview, pages]);
-
-  const check = async (given = answers, current = run) => {
+  /** Checks the run as read; values Textract was unsure of are raised on the run page where they matter */
+  const check = async (current = run) => {
     setStep('checking');
     setError(null);
-    const corrections = {};
-    for (const [key, value] of Object.entries(given)) {
-      const [id, field] = key.split(':');
-      corrections[id] = { ...corrections[id], [field]: value };
-    }
-    const response = await fetch(`/api/claims/runs/${current.id}/check`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ corrections }) }).catch(() => null);
+    const response = await fetch(`/api/claims/runs/${current.id}/check`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
     const checked = await json(response);
     if (!response?.ok) {
       setError(checked?.error ?? "The run couldn't be checked. Please try again.");
-      setStep('review');
+      setStep('unchecked');
       if (taskOf(SCOPE)) setTask(SCOPE, { status: 'failed', title: `Run #${current.number} wasn't checked`, detail: checked?.error ?? 'Please try again.', action: 'Open', href: HREF });
 
       return;
@@ -321,9 +280,10 @@ const NewRunForm = ({ storageReady }) => {
         page: HREF,
         forget: () => flow.current && closeFlow(flow.current)
       });
+    if (window.location.pathname === HREF) router.push(`/admin/expense-claims/runs/${current.number}`);
   };
 
-  const stepIndex = { add: 0, starting: 0, pair: 1, reading: 2, review: 3, checking: 3, done: 4 }[step];
+  const stepIndex = { add: 0, starting: 0, pair: 1, reading: 2, checking: 2, unchecked: 2, done: 3 }[step];
 
   return (
     <div className='space-y-6'>
@@ -526,9 +486,11 @@ const NewRunForm = ({ storageReady }) => {
         </section>
       )}
 
-      {(step === 'reading' || step === 'review' || step === 'checking') && (
+      {(step === 'reading' || step === 'checking' || step === 'unchecked') && (
         <section className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
-          <h2 className='border-b border-neutral-200 px-4 py-3 text-sm font-semibold text-neutral-900'>{step === 'reading' ? `Reading receipts for Run #${run.number}` : `Receipts read for Run #${run.number}`}</h2>
+          <h2 className='border-b border-neutral-200 px-4 py-3 text-sm font-semibold text-neutral-900'>
+            {step === 'reading' ? `Reading receipts for Run #${run.number}` : step === 'checking' ? `Checking Run #${run.number}...` : `Receipts read for Run #${run.number}`}
+          </h2>
           <ul className='divide-y divide-neutral-100'>
             {receipts.map((file) => {
               const state = progress[file.name];
@@ -564,140 +526,13 @@ const NewRunForm = ({ storageReady }) => {
         </section>
       )}
 
-      {(step === 'review' || step === 'checking') && (
-        <>
-          {failedUploads.length > 0 && (
-            <p className='rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800'>{`${plural(failedUploads.length, 'receipt')} couldn't be uploaded and won't be checked. Their claims will show as missing a receipt.`}</p>
-          )}
-          {toReview.map((receipt) => {
-            const flagged = flaggedOf(receipt);
-            const fields = (receipt.reading?.fields ?? []).filter((field) => field.polygon);
-            const rendered = pages[receipt.id];
-            const open = flagged.filter((field) => !(answerKey(receipt, field) in answers)).length;
-            const firstPage = flagged.find((field) => field.page)?.page ?? 1;
-            const page = Array.isArray(rendered) ? (rendered[firstPage - 1] ?? rendered[0]) : null;
-            const size = { width: PAGE_WIDTH, height: page?.height ?? PAGE_WIDTH * 1.414 };
-            return (
-              <section key={receipt.id} className='overflow-hidden rounded-xl border border-neutral-200 bg-white'>
-                <div className='flex flex-wrap items-start justify-between gap-3 border-b border-neutral-200 px-4 py-3'>
-                  <div className='min-w-0'>
-                    <h2 className='truncate font-mono text-sm font-semibold text-neutral-900' title={receipt.file.name}>{receipt.file.name}</h2>
-                    <p className='mt-0.5 text-xs text-neutral-500'>{open ? `${plural(open, 'value')} to check.` : 'All checked.'} {receipt.reading?.vendor && `Vendor: ${receipt.reading.vendor}.`}</p>
-                  </div>
-                  {receipt.route && <Badge tone={ROUTES[receipt.route][1]}>{ROUTES[receipt.route][0]}</Badge>}
-                </div>
-                <div className='grid lg:grid-cols-2'>
-                  <div className='border-b border-neutral-200 bg-neutral-50 p-4 lg:border-r lg:border-b-0'>
-                    {page
-                      ? (
-                        <DocumentPage page={page} className='max-h-[32rem] w-full rounded border border-neutral-200 shadow-sm'>
-                          {fields.filter((field) => (field.page ?? 1) === firstPage).map((field) => (
-                            <polygon
-                              key={field.id}
-                              points={points(field.polygon, size)}
-                              strokeWidth={activeField === answerKey(receipt, field) ? 5 : 2}
-                              className={HIGHLIGHTS[answerKey(receipt, field) in answers ? 'done' : field.route]}>
-                              <title>{`${field.label}: ${field.confidence}% confidence`}</title>
-                            </polygon>
-                          ))}
-                        </DocumentPage>
-                      )
-                      : (
-                        <div className='flex aspect-[1/1.2] w-full items-center justify-center rounded border border-dashed border-neutral-300 text-xs text-neutral-500'>
-                          {rendered === 'error' ? "The receipt couldn't be shown." : <LoaderCircle className='size-4 animate-spin' />}
-                        </div>
-                      )}
-                  </div>
-                  <ul className='space-y-3 p-4'>
-                    {flagged.map((field) => {
-                      const key = answerKey(receipt, field);
-                      const answered = key in answers;
-                      const initial = field.id === 'date' ? (field.value ?? '') : field.id === 'currency' ? (field.value ?? 'SGD') : field.value == null ? '' : String(field.value);
-                      const draft = drafts[key] ?? (field.route === 'confirm' ? initial : field.id === 'currency' ? 'SGD' : '');
-                      const value = answered ? answers[key] : draft.trim();
-                      const invalid = value !== '' && !VALID[field.id].test(value);
-                      return (
-                        <li key={key} onMouseEnter={() => setActiveField(key)} onMouseLeave={() => setActiveField(null)} className={`rounded-lg border p-3 transition-colors ${activeField === key ? 'border-brand-500' : 'border-neutral-200'}`}>
-                          <div className='flex items-center gap-2'>
-                            <span className='text-sm font-medium text-neutral-900'>{field.label}</span>
-                            <span className='ml-auto'>
-                              {answered
-                                ? <Badge tone='brand'>Checked</Badge>
-                                : <Badge tone={field.route === 'enter' ? 'danger' : 'warning'}>{field.route === 'enter' ? 'Enter by hand' : field.confidence ? `${field.confidence}% confidence` : 'Assumed'}</Badge>}
-                            </span>
-                          </div>
-                          {field.reason && <p className='mt-0.5 text-xs text-neutral-500'>{field.reason}</p>}
-                          {field.read && <p className='mt-0.5 truncate font-mono text-xs text-neutral-400' title={field.read}>{`Read: ${field.read}`}</p>}
-                          <div className='mt-2'>
-                            {answered
-                              ? (
-                                <div className='flex items-center justify-between gap-2'>
-                                  <span className='font-mono text-sm text-neutral-900'>{field.id === 'date' ? displayDate(value) : value}</span>
-                                  <Button
-                                    tone='ghost'
-                                    data-track='expense-claims.review-change'
-                                    disabled={step === 'checking'}
-                                    className='px-2 py-1 text-xs'
-                                    onClick={() => setAnswers((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== key)))}>
-                                    <Pencil className='size-3.5' />
-                                    Change
-                                  </Button>
-                                </div>
-                              )
-                              : (
-                                <form
-                                  className='flex gap-2'
-                                  onSubmit={(event) => {
-                                    event.preventDefault();
-                                    if (value && !invalid) setAnswers((current) => ({ ...current, [key]: value.replaceAll(',', '') }));
-                                  }}>
-                                  {field.id === 'currency'
-                                    ? (
-                                      <select aria-label={field.label} value={draft} onChange={(event) => setDrafts((current) => ({ ...current, [key]: event.target.value }))} className={`${INPUT} cursor-pointer`}>
-                                        {[...new Set([draft, ...CURRENCIES])].map((code) => <option key={code} value={code}>{code}</option>)}
-                                      </select>
-                                    )
-                                    : (
-                                      <input
-                                        aria-label={field.label}
-                                        type={field.id === 'date' ? 'date' : 'text'}
-                                        inputMode={field.id === 'date' ? undefined : 'decimal'}
-                                        value={draft}
-                                        placeholder={field.id === 'gst' ? '0 if none' : 'As on the receipt'}
-                                        onFocus={() => setActiveField(key)}
-                                        onChange={(event) => setDrafts((current) => ({ ...current, [key]: event.target.value }))}
-                                        className={`${INPUT} font-mono`} />
-                                    )}
-                                  <Button type='submit' tone='secondary' data-track='expense-claims.review-confirm' disabled={!value || invalid}>
-                                    <Check className='size-4' />
-                                    {field.route === 'enter' ? 'Save' : 'Confirm'}
-                                  </Button>
-                                </form>
-                              )}
-                          </div>
-                          {!answered && invalid && <p className='mt-1.5 text-xs text-red-700'>{field.id === 'date' ? 'Pick the date on the receipt.' : 'Enter an amount such as 12.30.'}</p>}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              </section>
-            );
-          })}
-          {toReview.length === 0 && <p className='rounded-xl border border-brand-200 bg-brand-50 p-4 text-sm text-brand-800'>Every receipt was read confidently. Nothing needs checking by hand.</p>}
-
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <Button tone='secondary' data-track='expense-claims.back' disabled={step === 'checking'} onClick={() => setStep('pair')}>
-              <ArrowLeft className='size-4' />
-              Add more receipts
-            </Button>
-            {unchecked > 0 && <p className='ml-auto self-center text-xs text-neutral-500'>{`Check ${plural(unchecked, 'flagged value')} to continue`}</p>}
-            <Button data-track='expense-claims.check' disabled={unchecked > 0 || step === 'checking'} onClick={() => check()}>
-              {step === 'checking' ? <LoaderCircle className='size-4 animate-spin' /> : <Check className='size-4' />}
-              {step === 'checking' ? 'Checking...' : 'Run checks'}
-            </Button>
-          </div>
-        </>
+      {step === 'unchecked' && (
+        <div className='flex justify-end'>
+          <Button data-track='expense-claims.check-retry' onClick={() => check()}>
+            <RotateCw className='size-4' />
+            Try again
+          </Button>
+        </div>
       )}
 
       {step === 'done' && result && (
@@ -709,6 +544,7 @@ const NewRunForm = ({ storageReady }) => {
             {result.blocking || result.warnings ? `${result.blocking} ${result.blocking === 1 ? 'mismatch' : 'mismatches'}, ${result.warnings} to check` : 'Nothing needs attention'}
             {result.info ? `, ${result.info} for information.` : '.'}
             {result.accepted ? ` ${plural(result.accepted, 'earlier acceptance')} carried over.` : ''}
+            {failedUploads.length ? ` ${plural(failedUploads.length, 'receipt')} couldn't be uploaded, so their claims show as missing a receipt.` : ''}
           </p>
           <div className='mt-5 flex flex-wrap justify-center gap-2'>
             <Link

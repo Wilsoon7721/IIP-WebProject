@@ -7,7 +7,7 @@ import Dialog, { Button, DialogActions, Field, INPUT, useSubmit } from '@/compon
 import DocumentPage, { PAGE_WIDTH, points, renderPages } from '@/components/DocumentPage';
 import { ActorName, OutcomeBadge } from '@/components/Observatory';
 import Tooltip from '@/components/Tooltip';
-import { Check, ExternalLink, Eye, EyeOff, History, LoaderCircle, Lock, RefreshCw, RotateCcw, ScanLine } from 'lucide-react';
+import { Check, ExternalLink, Eye, EyeOff, History, LoaderCircle, Lock, Pencil, RefreshCw, RotateCcw, ScanLine } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
@@ -28,6 +28,50 @@ const RESOLUTIONS = {
 };
 
 /** Accept or Ignore an open problem with a reason, or Revert one that was resolved */
+const VALID = { total: /^\d[\d,]*(\.\d{1,2})?$/, gst: /^\d[\d,]*(\.\d{1,2})?$/, date: /^20\d{2}-\d{2}-\d{2}$/, currency: /^[A-Z]{3}$/ };
+
+/** Sets a receipt value as written on the receipt, then checks the run again */
+export const CorrectReceiptValue = ({ runId, receiptId, field, label, current, prompt = false }) => {
+  const [editing, setEditing] = useState(prompt);
+  const [value, setValue] = useState(current ?? '');
+  const { submit, pending, error } = useSubmit(() => setEditing(false));
+  const cleaned = value.trim().replaceAll(',', '');
+  const valid = VALID[field].test(field === 'currency' ? cleaned.toUpperCase() : cleaned);
+
+  if (!editing)
+    return (
+      <Button tone='ghost' data-track='expense-claims.correct-open' className='px-2 py-1 text-xs' onClick={() => setEditing(true)}>
+        <Pencil className='size-3.5' />
+        {`Correct the ${label}`}
+      </Button>
+    );
+
+  return (
+    <form
+      className='flex flex-wrap items-center gap-2'
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) submit(`/api/claims/runs/${runId}/check`, 'POST', { corrections: { [receiptId]: { [field]: field === 'currency' ? cleaned.toUpperCase() : cleaned } } });
+      }}>
+      <input
+        aria-label={`The ${label} as on the receipt`}
+        type={field === 'date' ? 'date' : 'text'}
+        inputMode={field === 'total' || field === 'gst' ? 'decimal' : undefined}
+        value={value}
+        maxLength={field === 'currency' ? 3 : undefined}
+        placeholder={field === 'gst' ? '0 if none' : 'As on the receipt'}
+        onChange={(event) => setValue(event.target.value)}
+        className={`${INPUT} w-40 font-mono`} />
+      <Button type='submit' tone='secondary' data-track='expense-claims.correct-save' disabled={pending || !valid} className='px-2.5 py-1.5 text-xs'>
+        <Check className='size-3.5' />
+        {pending ? 'Checking again...' : 'Save and check again'}
+      </Button>
+      {value.trim() && !valid && <p className='w-full text-xs text-red-700'>{field === 'date' ? 'Pick the date on the receipt.' : field === 'currency' ? 'Enter a 3-letter code such as SGD.' : 'Enter an amount such as 12.30.'}</p>}
+      {error && <p className='w-full text-xs text-red-700'>{error}</p>}
+    </form>
+  );
+};
+
 export const FlagActions = ({ flag, label }) => {
   const [mode, setMode] = useState(null);
   const [note, setNote] = useState('');
