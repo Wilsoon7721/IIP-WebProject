@@ -19,6 +19,9 @@ const ROLES = [
   ['claimName', /CLAIM\s*(NAME|ITEM|DESC)|ITEM\s*NAME|DESCRIPTION|^ITEM$/],
   ['amount', /AMOUNT|AMT|TOTAL/]
 ];
+// Column sizes in claims.claim_items, checked before the report is stored so the insert can't fail on them
+const LIMITS = { staffId: ['staff ID', 50], staffName: ['staff name', 255], claimName: ['claim name', 255], claimCode: ['claim code', 50], claimRef: ['claim reference', 100], attachmentName: ['attachment name', 255] };
+const MAX_AMOUNT = 1e12;
 const roleOf = (header) =>
   ROLES.find(([, pattern]) =>
     pattern.test(
@@ -86,6 +89,12 @@ const parseReport = (extension, body) => {
       gstAmount: toAmount(cell(row, 'gstAmount')) ?? 0,
       attachmentName: cell(row, 'attachmentName') || null
     }));
+
+  const oversized = items.flatMap((item) => [
+    ...Object.entries(LIMITS).filter(([key, [, max]]) => (item[key]?.length ?? 0) > max).map(([key, [label, max]]) => `row ${item.rowNumber}: the ${label} is over ${max} characters`),
+    ...(Math.abs(item.amount) >= MAX_AMOUNT || Math.abs(item.gstAmount) >= MAX_AMOUNT ? [`row ${item.rowNumber}: the amount is too large`] : [])
+  ]);
+  if (oversized.length) return { error: `Some claims can't be stored: ${oversized.slice(0, 5).join('; ')}${oversized.length > 5 ? ` and ${oversized.length - 5} more` : ''}.` };
 
   const missing = ['staffId', 'receiptDate', 'gstAmount'].filter((role) => columns[role] == null);
   if (!items.length) return { error: 'The report has headers but no claim rows.' };
