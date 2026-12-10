@@ -84,6 +84,7 @@ const NewRunForm = ({ storageReady }) => {
   const [report, setReport] = useKeptState(SCOPE, 'report', null);
   const [receipts, setReceipts] = useKeptState(SCOPE, 'receipts', []);
   const [skipped, setSkipped] = useKeptState(SCOPE, 'skipped', []);
+  const [duplicates, setDuplicates] = useKeptState(SCOPE, 'duplicates', []);
   const [dragging, setDragging] = useState(null);
   const [run, setRun] = useKeptState(SCOPE, 'run', null);
   const [error, setError] = useKeptState(SCOPE, 'error', null);
@@ -105,7 +106,10 @@ const NewRunForm = ({ storageReady }) => {
   const addReceipts = (files) => {
     const accepted = files.filter((file) => RECEIPT_EXTENSIONS.includes(extensionOf(file.name)) && file.size > 0 && file.size <= MAX_BYTES);
     setSkipped(files.filter((file) => !accepted.includes(file) && !/^\.|thumbs\.db$/i.test(file.name)).map((file) => file.name));
-    setReceipts((current) => [...current, ...accepted.filter((file) => !current.some((existing) => existing.name === file.name))].toSorted((a, b) => a.name.localeCompare(b.name)));
+    // Files are told apart by name, so a name found twice in one selection (from different folders) is left out
+    const counts = accepted.reduce((seen, file) => seen.set(file.name, (seen.get(file.name) ?? 0) + 1), new Map());
+    setDuplicates([...counts].filter(([, count]) => count > 1).map(([name]) => name));
+    setReceipts((current) => [...current, ...accepted.filter((file) => counts.get(file.name) === 1 && !current.some((existing) => existing.name === file.name))].toSorted((a, b) => a.name.localeCompare(b.name)));
   };
 
   const rows = (run?.items ?? []).map((item) => ({ key: item.id, claimRef: item.claim_ref, receiptDate: item.receipt_date, claimName: item.claim_name, attachmentName: item.attachment_name, item }));
@@ -421,6 +425,11 @@ const NewRunForm = ({ storageReady }) => {
                   </label>
                 </div>
               </div>
+              {duplicates.length > 0 && (
+                <p className='mt-1.5 text-xs text-amber-700'>
+                  {`Left out ${plural(duplicates.length, 'file name')} found more than once in what you added: ${duplicates.slice(0, 3).join(', ')}${duplicates.length > 3 ? '...' : ''}. Rename them and add them again.`}
+                </p>
+              )}
               {skipped.length > 0 && <p className='mt-1.5 text-xs text-amber-700'>{`Skipped ${plural(skipped.length, 'file')} that aren't PDF, PNG or JPG under 8 MB: ${skipped.slice(0, 3).join(', ')}${skipped.length > 3 ? '...' : ''}`}</p>}
             </div>
           </div>
