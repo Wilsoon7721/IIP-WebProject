@@ -94,16 +94,18 @@ const nameWords = (grade) =>
   );
 const shareName = (a, b) => [...nameWords(a)].some((word) => nameWords(b).has(word));
 const sameName = (a, b) => nameWords(a).size > 0 && [...nameWords(a)].sort().join() === [...nameWords(b)].sort().join();
+const conflicting = (line, candidate) =>
+  Boolean(line.stock_code && candidate.stock_code && line.stock_code !== candidate.stock_code) || (nameWords(line.grade).size > 0 && nameWords(candidate.grade).size > 0 && !shareName(line.grade, candidate.grade));
 const fullSpec = (line) => number(line.gsm) != null && number(line.width_mm) != null && number(line.length_mm) != null;
 
 export const PO_SC_MATCHERS = [
   (line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code && compatibleSpecs(line, candidate),
   (line, candidate) => sizeKey(line) === sizeKey(candidate) && Boolean(line.grade && candidate.grade) && line.grade === candidate.grade,
   (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate) && (!line.grade || !candidate.grade),
-  // Name matches only pair when exactly one line and one candidate fit, so row order never decides
+  // These two only pair when exactly one line and one candidate fit, so row order never decides
   { unique: (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate) && sameName(line.grade, candidate.grade) },
   { unique: (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate) && shareName(line.grade, candidate.grade) },
-  (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate)
+  { unique: (line, candidate) => fullSpec(line) && sizeKey(line) === sizeKey(candidate) && !conflicting(line, candidate) }
 ];
 export const REORDER_PO_MATCHERS = [(line, candidate) => Boolean(line.stock_code && candidate.stock_code) && line.stock_code === candidate.stock_code, (line, candidate) => hasSize(line) && sizeKey(line) === sizeKey(candidate)];
 
