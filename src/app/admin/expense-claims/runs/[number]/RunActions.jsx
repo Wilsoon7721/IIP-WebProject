@@ -9,6 +9,7 @@ import { ActorName, OutcomeBadge } from '@/components/Observatory';
 import Tooltip from '@/components/Tooltip';
 import { Check, ExternalLink, Eye, EyeOff, History, LoaderCircle, Lock, Pencil, RefreshCw, RotateCcw, ScanLine } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 const HIGHLIGHT = 'fill-amber-400/25 stroke-amber-500';
@@ -77,13 +78,31 @@ export const FlagActions = ({ flag, label }) => {
   const [note, setNote] = useState('');
   const close = () => setMode(null);
   const { submit, status, pending, error, reset } = useSubmit(close);
+  const router = useRouter();
 
   if (flag.status !== 'OPEN')
     return (
-      <Button tone='ghost' data-track='expense-claims.revert' disabled={pending} className='px-2.5 py-1.5 text-xs' onClick={() => submit(`/api/claims/flags/${flag.id}`, 'PATCH', { status: 'OPEN' })}>
-        <RotateCcw className='size-3.5' />
-        {pending ? 'Reverting...' : 'Revert'}
-      </Button>
+      <span className='flex flex-col items-end gap-1'>
+        <Button tone='ghost' data-track='expense-claims.revert' disabled={pending} className='px-2.5 py-1.5 text-xs' onClick={() => submit(`/api/claims/flags/${flag.id}`, 'PATCH', { status: 'OPEN' })}>
+          <RotateCcw className='size-3.5' />
+          {pending ? 'Reverting...' : 'Revert'}
+        </Button>
+        {error && (
+          <span role='alert' className='flex items-center gap-1.5 text-xs text-red-700'>
+            {error}
+            <button
+              type='button'
+              data-track='expense-claims.revert-reload'
+              onClick={() => {
+                reset();
+                router.refresh();
+              }}
+              className='cursor-pointer font-medium underline hover:text-red-900'>
+              Reload
+            </button>
+          </span>
+        )}
+      </span>
     );
 
   const resolution = RESOLUTIONS[mode ?? 'ACCEPTED'];
