@@ -11,7 +11,7 @@ import { loadPdf } from '@/components/DocumentPage';
 import { ArrowRight, Check, CircleAlert, CircleCheck, FileSpreadsheet, FolderOpen, LoaderCircle, ReceiptText, RotateCw, Upload, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ROUTES } from '../RunStatus';
 
 const SCOPE = 'claims.new-run';
@@ -171,12 +171,13 @@ const NewRunForm = ({ storageReady }) => {
     return check(current);
   };
 
-  const readAll = async () => {
+  const readAll = async (list = receipts) => {
     setStep('reading');
     setError(null);
-    const queue = receipts.filter((item) => !stored[item.name] && item instanceof File);
+    const queue = list.filter((item) => !stored[item.name] && item instanceof File);
     const read = Object.values(stored);
     const pending = [];
+    const missing = [];
     let failed = 0;
     setTask(SCOPE, { status: 'running', title: `Reading receipts for Run #${run.number}`, detail: null, action: 'View', doneAction: `Open Run #${run.number}`, href: HREF, poll: null, done: 0, total: queue.length });
     for (const file of queue) {
@@ -202,6 +203,7 @@ const NewRunForm = ({ storageReady }) => {
       const saved = await json(response);
       if (!response?.ok) {
         failed++;
+        missing.push(file.name);
         update({ error: saved?.error ?? "This receipt couldn't be uploaded." });
         setTask(SCOPE, { done: (taskOf(SCOPE)?.done ?? 0) + 1 });
         continue;
@@ -231,7 +233,7 @@ const NewRunForm = ({ storageReady }) => {
     }
 
     // Every file is in S3 now, so the server can finish the reads without this tab
-    setTask(SCOPE, { detail: pending.length ? `Textract is reading ${plural(pending.length, 'receipt')}` : null, poll: `/api/claims/runs/${run.id}/progress`, resume: { runId: run.id } });
+    setTask(SCOPE, { detail: pending.length ? `Textract is reading ${plural(pending.length, 'receipt')}` : null, poll: `/api/claims/runs/${run.id}/progress`, resume: { runId: run.id, missing } });
     return finishReading(run, read, pending, failed);
   };
 
@@ -248,11 +250,14 @@ const NewRunForm = ({ storageReady }) => {
         const current = { id: saved.id, number: saved.number, items: saved.items };
         const restored = saved.receipts.map((receipt) => ({ id: receipt.id, reading: receipt.reading, route: receipt.route, status: receipt.status, file: { name: receipt.file_name, size: receipt.size_bytes } }));
         setRun(current);
-        setReceipts(restored.map((receipt) => receipt.file));
         setStored(Object.fromEntries(restored.filter((receipt) => receipt.status !== 'READING').map((receipt) => [receipt.file.name, receipt])));
         setProgress(Object.fromEntries(restored.map((receipt) => [receipt.file.name, receipt.status === 'READING' ? { stage: 'Reading with Textract...' } : { done: true }])));
+        // Files that failed to upload before the reload stay listed, to be chosen again or checked without
+        const missing = (resume.missing ?? []).filter((name) => !restored.some((receipt) => receipt.file.name === name));
+        setReceipts([...restored.map((receipt) => receipt.file), ...missing.map((name) => ({ name, size: 0 }))]);
+        setProgress((all) => ({ ...all, ...Object.fromEntries(missing.map((name) => [name, { error: 'Choose this file again to upload it.' }])) }));
         setStep('reading');
-        return finishReading(current, restored.filter((receipt) => receipt.status !== 'READING'), restored.filter((receipt) => receipt.status === 'READING'), 0);
+        return finishReading(current, restored.filter((receipt) => receipt.status !== 'READING'), restored.filter((receipt) => receipt.status === 'READING'), missing.length);
       })
       .catch(() => {
         setStep('add');
@@ -261,11 +266,25 @@ const NewRunForm = ({ storageReady }) => {
   }, [resume]);
 
   const failedUploads = receipts.filter((file) => progress[file.name]?.error);
+  const picker = useRef(null);
+  // After a reload the failed files are gone from memory, so retrying asks for them again
+  const retryUploads = () => (failedUploads.every((file) => file instanceof File) ? readAll() : picker.current?.click());
+  const pickAgain = (event) => {
+    const chosen = new Map([...event.target.files].map((file) => [file.name, file]));
+    event.target.value = '';
+    const list = receipts.map((file) => (!(file instanceof File) && chosen.has(file.name) ? chosen.get(file.name) : file));
+    if (list.every((file, index) => file === receipts[index])) return setError('Choose the files with the same names as the ones that failed.');
+
+    setReceipts(list);
+    return readAll(list);
+  };
 
   /** Checks the run as read; values Textract was unsure of are raised on the run page where they matter */
   const check = async (current = run) => {
     setStep('checking');
     setError(null);
+    if (taskOf(SCOPE)?.resume?.missing?.length) setTask(SCOPE, { resume: { ...taskOf(SCOPE).resume, missing: [] } });
+
     const response = await fetch(`/api/claims/runs/${current.id}/check`, { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
     const checked = await json(response);
     if (!response?.ok) {
@@ -485,7 +504,7 @@ const NewRunForm = ({ storageReady }) => {
             <p className='text-xs text-neutral-500'>{run ? 'Missing and extra receipts are flagged in the run. You can still add files here.' : 'The report is read first, so receipts can be paired before any are uploaded.'}</p>
             {run
               ? (
-                <Button data-track='expense-claims.read' disabled={receipts.length === 0} onClick={readAll}>
+                <Button data-track='expense-claims.read' disabled={receipts.length === 0} onClick={() => readAll()}>
                   <ArrowRight className='size-4' />
                   {`Read ${plural(receipts.length, 'receipt')}`}
                 </Button>
@@ -553,7 +572,8 @@ const NewRunForm = ({ storageReady }) => {
           <Button tone='secondary' data-track='expense-claims.check-without' onClick={() => check()}>
             Check without them
           </Button>
-          <Button data-track='expense-claims.upload-retry' onClick={readAll}>
+          <input ref={picker} type='file' multiple accept={RECEIPT_EXTENSIONS.map((extension) => `.${extension}`).join(',')} className='hidden' onChange={pickAgain} />
+          <Button data-track='expense-claims.upload-retry' onClick={retryUploads}>
             <RotateCw className='size-4' />
             Retry failed uploads
           </Button>
