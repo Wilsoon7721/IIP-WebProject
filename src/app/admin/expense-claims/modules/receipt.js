@@ -18,6 +18,17 @@ const CURRENCIES = [
   ['GBP', /\bGBP\b|£/],
   ['JPY', /\bJPY\b|JP¥/],
   ['CNY', /\bCNY\b|\bRMB\b|CN¥|￥|¥/],
+  ['AUD', /\bAUD\b|\bA\$/],
+  ['HKD', /\bHKD\b|HK\$/],
+  ['NZD', /\bNZD\b|NZ\$/],
+  ['TWD', /\bTWD\b|NT\$/],
+  ['THB', /\bTHB\b|฿/],
+  ['INR', /\bINR\b|₹/],
+  ['KRW', /\bKRW\b|₩/],
+  ['PHP', /\bPHP\s?\d|₱/],
+  ['VND', /\bVND\b|₫/],
+  // Other ISO codes printed as such; a rate that can't be found is raised on the claim
+  ...['IDR', 'CAD', 'CHF', 'SEK', 'NOK', 'DKK', 'AED', 'SAR', 'BND', 'QAR', 'TRY', 'ZAR', 'BRL', 'MXN', 'PLN', 'CZK', 'HUF', 'ILS'].map((code) => [code, new RegExp(`\\b${code}\\b`)]),
   ['SGD', /\bSGD\b|S\$/]
 ];
 const NOT_VENDOR = /RECEIPT|INVOICE|\bTAX\b|\bDATE\b|\bTEL\b|PHONE|WWW\.|@|HTTPS?:|^[\W\d]*$|THANK|WELCOME|ORDER|BOOKING/i;
