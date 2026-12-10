@@ -59,10 +59,20 @@ const parseReport = (extension, body) => {
   });
   const cell = (row, role) => (columns[role] == null ? '' : String(row[columns[role]] ?? '').trim());
 
-  const items = rows
+  // Blank and total rows are skipped; a claim whose amount can't be read stops the import rather than vanishing from the run
+  const claims = rows
     .slice(headerIndex + 1)
     .map((row, index) => ({ row, number: headerIndex + index + 2 }))
-    .filter(({ row }) => cell(row, 'claimRef') && toAmount(cell(row, 'amount')) != null && !/\bTOTAL\b/i.test(cell(row, 'claimRef')))
+    .filter(({ row }) => cell(row, 'claimRef') && !/\bTOTAL\b/i.test(cell(row, 'claimRef')));
+  const unreadable = claims.filter(({ row }) => toAmount(cell(row, 'amount')) == null || (cell(row, 'gstAmount') && toAmount(cell(row, 'gstAmount')) == null));
+  if (unreadable.length)
+    return {
+      error: `These claims have an amount or GST that isn't a number: ${unreadable.slice(0, 5).map(({ row, number }) => `row ${number} (${cell(row, 'claimRef')}: "${cell(row, 'amount') || 'blank'}")`).join(', ')}${
+        unreadable.length > 5 ? ` and ${unreadable.length - 5} more` : ''
+      }. Fix them in the report, then upload it again.`
+    };
+
+  const items = claims
     .map(({ row, number }) => ({
       rowNumber: number,
       staffId: cell(row, 'staffId').toUpperCase() || null,
