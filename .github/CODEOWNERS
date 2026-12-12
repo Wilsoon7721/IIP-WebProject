@@ -35,3 +35,5 @@ eslint.config.mjs                @Wilsoon7721
 /src/app/admin/expense-claims/    @Wilsoon7721
 /src/app/api/claims/              @Wilsoon7721
 
+# Design artefacts
+/design/wilson/                   @Wilsoon7721
