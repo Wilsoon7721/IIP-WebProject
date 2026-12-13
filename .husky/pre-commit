@@ -3,4 +3,10 @@ if command -v gitleaks >/dev/null 2>&1; then
   gitleaks git --pre-commit --staged --redact --no-banner --verbose
 fi
 
+# A staged schema.sql change brings its regenerated ER diagram into the same commit
+if git diff --cached --name-only | grep -qx 'schema.sql'; then
+  npm run -s er-diagram || exit 1
+  git add design/er-diagram.md
+fi
+
 npx lint-staged
