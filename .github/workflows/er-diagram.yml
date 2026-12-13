@@ -1,0 +1,66 @@
+name: ER diagram
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: er-diagram-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ER diagram matches schema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: compare
+        continue-on-error: true
+        run: npm run -s er-diagram -- --check
+
+      # One comment per PR, edited in place: a warning while it differs, a note once it matches again
+      - name: Comment on the pull request
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          OUTCOME: ${{ steps.compare.outcome }}
+        run: |
+          MARKER='<!-- er-diagram-check -->'
+          EXISTING=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq ".[] | select(.body | startswith(\"$MARKER\")) | .id" | head -n 1)
+          if [ "$OUTCOME" = "success" ]; then
+            [ -z "$EXISTING" ] && exit 0
+            BODY="$MARKER
+          ✅ \`design/er-diagram.md\` matches \`schema.sql\` again."
+          elif [ -f design/er-diagram.md ]; then
+            BODY="$MARKER
+          ⚠️ \`schema.sql\` was changed and does not match \`design/er-diagram.md\`.
+
+          Run \`npm run er-diagram\`, commit \`design/er-diagram.md\` and push. The pre-commit hook does this automatically when \`schema.sql\` is staged."
+          else
+            BODY="$MARKER
+          ⚠️ \`design/er-diagram.md\` is missing.
+
+          Run \`npm run er-diagram\`, commit \`design/er-diagram.md\` and push."
+          fi
+          if [ -n "$EXISTING" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$EXISTING" -f body="$BODY" > /dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$BODY" > /dev/null
+          fi
+
+      - if: steps.compare.outcome == 'failure'
+        run: |
+          echo "::error file=design/er-diagram.md::schema.sql and design/er-diagram.md differ. Run npm run er-diagram."
+          exit 1
