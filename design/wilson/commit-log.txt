@@ -1,0 +1,95 @@
+Commit log: Exception Reports and Expense Claims
+Generated 2026-12-13 from the git history. Columns: hash | commit date and time | author | title.
+
+== feat/exception-reports (PR #25) ==
+Squash-merged into main as a single commit, so these individual commits only exist on the branch:
+https://github.com/Wilsoon7721/IIP-WebProject/commit/84d130f5b6b2c4b2ba3afd3bf9fdb5bf66daebf8
+Earlier commits on the branch (2026-10-28 to 2026-10-29) are the user, role and audit work merged separately in PR #3, and are left out.
+The follow-up fix for the re-order quantity column was squash-merged separately as PR #29:
+https://github.com/Wilsoon7721/IIP-WebProject/commit/31a6fd00f64cae94a167745ad33a3d80dbd98045
+
+2e12394 | 2026-11-11 02:47:03 +0800 | Wilsoon7721 | initial: base exception reports with upload + line tally
+7586947 | 2026-11-11 17:28:59 +0800 | Wilsoon7721 | feat(reports): store uploads in S3 and read them with Textract under per-request role sessions
+f28ffaa | 2026-11-11 17:28:59 +0800 | Wilsoon7721 | feat(reports): alert when the document key is used outside the app
+a7ff47d | 2026-11-11 17:28:59 +0800 | Wilsoon7721 | feat(reports): scan review step and real uploads on the upload screen
+6c7cdef | 2026-11-11 17:29:23 +0800 | Wilsoon7721 | chore: ignore the local Vercel project link
+7292226 | 2026-11-11 19:31:33 +0800 | Wilsoon7721 | feat(reports): parse Textract tables and spreadsheets into readings
+b48eed5 | 2026-11-11 19:31:33 +0800 | Wilsoon7721 | feat(reports): save documents and run the three-way check
+31802ea | 2026-11-11 19:31:34 +0800 | Wilsoon7721 | feat(reports): review real readings on the drawn page and drop the sample data
+00c1a6b | 2026-11-11 19:31:34 +0800 | Wilsoon7721 | feat(reports): order history on the tally page
+631584a | 2026-11-11 19:31:50 +0800 | Wilsoon7721 | chore(reports): shorten the session policy comment
+0951079 | 2026-11-12 11:29:26 +0800 | Wilsoon7721 | feat(reports): show exceptions only switch on the line tally
+d20f0e1 | 2026-11-12 17:00:07 +0800 | Wilsoon7721 | fix(reports): read the worksheet that holds the data, not just the first one
+fb5945c | 2026-11-14 20:11:10 +0800 | Wilsoon7721 | feat: background task bar that follows work across pages and reloads
+db56323 | 2026-11-14 20:11:15 +0800 | Wilsoon7721 | feat(reports): use the Sales Contract variation clause as the quantity tolerance
+65c9dfc | 2026-11-14 20:11:19 +0800 | Wilsoon7721 | feat(reports): finish Textract reads over SNS so uploads survive a closed tab
+9ad4813 | 2026-11-14 23:11:00 +0800 | Wilsoon7721 | refactor(reports): one AWS webhook at /api/reports/events
+9067b15 | 2026-11-17 09:45:28 +0800 | Wilsoon7721 | Port feature changes onto new GitHub-aligned main history
+e89ea91 | 2026-12-07 01:28:37 +0800 | Wilsoon7721 | Merge remote-tracking branch 'origin/main' into feat/exception-reports
+ed138fa | 2026-12-07 02:12:44 +0800 | Wilsoon7721 | fix(reports): resolve upload polling, parser, and tally engine bugs
+83772fc | 2026-12-07 02:15:16 +0800 | Wilsoon7721 | chore: update CODEOWNERS to add newly added library
+e885001 | 2026-12-07 03:13:34 +0800 | Wilsoon7721 | fix(reports): fix line FK order, empty-size matching, and xlsx rel ReDoS
+4de42e2 | 2026-12-07 03:48:11 +0800 | Wilsoon7721 | fix: conflicting specifications blocking when stock codes match
+
+== feat/exception-reports-improvements (PR #30) ==
+Merged into main with a merge commit, so the individual commits are kept on main:
+https://github.com/Wilsoon7721/IIP-WebProject/compare/31a6fd00f64cae94a167745ad33a3d80dbd98045...b8d40e32fe19bd220dfff1eda78f0f60561451fa
+
+88ae7e2 | 2026-12-10 20:55:59 +0800 | Wilsoon7721 | feat(reports): read specs, totals and shipment dates from document tables
+332fb32 | 2026-12-10 20:56:39 +0800 | Wilsoon7721 | feat(reports): check uploads as read and correct doubtful values on the report
+04cb73e | 2026-12-10 20:56:44 +0800 | Wilsoon7721 | feat(reports): view an order's documents side by side with numbered items
+fd667f8 | 2026-12-10 21:32:09 +0800 | Wilsoon7721 | fix(reports): compare carried-over price acceptances at full precision
+9bb4153 | 2026-12-10 21:32:09 +0800 | Wilsoon7721 | fix(reports): pair similar grade names only when one candidate fits
+a6afcd8 | 2026-12-10 21:32:09 +0800 | Wilsoon7721 | fix(reports): never pair items with different codes or names on size alone
+2c9e54a | 2026-12-10 21:32:09 +0800 | Wilsoon7721 | fix(reports): keep priced rows whose quantity equals the running total
+30a10fd | 2026-12-10 21:32:10 +0800 | Wilsoon7721 | fix(reports): keep coded rows whose numbers could not be read
+48abbd3 | 2026-12-10 21:32:10 +0800 | Wilsoon7721 | fix(reports): return the saved result when a save is sent again
+acbd683 | 2026-12-10 21:32:10 +0800 | Wilsoon7721 | fix(reports): reject checks written over an order that changed meanwhile
+b8d40e3 | 2026-12-10 21:32:10 +0800 | Wilsoon7721 | fix(reports): show amounts and totals that do not add up on the report
+
+== feat/expense-claims (PR #31) ==
+Merged into main with a merge commit, so the individual commits are kept on main:
+https://github.com/Wilsoon7721/IIP-WebProject/compare/ce5c65fc5fd92c3a493f3570852b8033e83ab847...eef2baa057586f14c5a6a7d66576e84a93d6d4c3
+
+a830544 | 2026-12-10 21:39:04 +0800 | Wilsoon7721 | refactor: share the spreadsheet reader through src/lib/sheets
+efb6011 | 2026-12-10 21:39:09 +0800 | Wilsoon7721 | feat(claims): expense claim runs checked against receipts
+be02059 | 2026-12-10 21:42:30 +0800 | Wilsoon7721 | feat(claims): check runs as read and correct doubtful values on their flags
+748afcf | 2026-12-10 21:42:57 +0800 | Wilsoon7721 | fix(claims): reject checks written over a run that changed meanwhile
+ac2f12d | 2026-12-10 22:35:06 +0800 | Wilsoon7721 | fix(claims): import the run page's changes button by its exported name
+82c762f | 2026-12-10 22:35:25 +0800 | Wilsoon7721 | fix(claims): reject amounts with a misplaced sign or unmatched bracket
+193f1c9 | 2026-12-10 22:35:36 +0800 | Wilsoon7721 | fix(claims): keep the refund sign on unseparated bracketed amounts
+b744e6f | 2026-12-10 22:36:06 +0800 | Wilsoon7721 | fix(claims): only swap day and month for dates read ambiguously
+6d78932 | 2026-12-10 22:36:19 +0800 | Wilsoon7721 | fix(claims): never read a GST-inclusive total as the GST amount
+1cc962c | 2026-12-10 22:36:42 +0800 | Wilsoon7721 | fix(claims): recognise foreign currencies printed on receipts
+4d6fa81 | 2026-12-10 22:36:48 +0800 | Wilsoon7721 | fix(claims): read a receipt with Textract when its total was only guessed
+2e110ae | 2026-12-10 22:36:53 +0800 | Wilsoon7721 | fix(claims): hold a run for review when claimed GST has no GST number
+37aab75 | 2026-12-10 22:37:17 +0800 | Wilsoon7721 | fix(claims): pair receipts by strongest evidence and leave ties unpaired
+1129a6c | 2026-12-10 22:37:51 +0800 | Wilsoon7721 | fix(claims): cap a workbook's total inflated size and stop at the claims sheet
+0702b0e | 2026-12-10 22:38:10 +0800 | Wilsoon7721 | fix(claims): report claim rows whose amount can't be read instead of dropping them
+994ca1e | 2026-12-10 22:38:33 +0800 | Wilsoon7721 | fix(claims): check report values fit before the report is stored
+45048cc | 2026-12-10 22:38:43 +0800 | Wilsoon7721 | fix(claims): return a new run's claims from the transaction that creates them
+dd2a13a | 2026-12-10 22:39:09 +0800 | Wilsoon7721 | fix(claims): save a finished receipt read, its run totals and audit together
+0e69cb1 | 2026-12-10 22:39:18 +0800 | Wilsoon7721 | fix(claims): bind a receipt read's completion to the Textract job that started it
+7aac653 | 2026-12-10 22:40:35 +0800 | Wilsoon7721 | fix(claims): lock the run while a flag is resolved, so closed runs and newer checks win
+2286d15 | 2026-12-10 22:40:42 +0800 | Wilsoon7721 | fix(claims): only write the closing audit when the run closes
+93c2fb1 | 2026-12-10 22:41:17 +0800 | Wilsoon7721 | fix(claims): carry decisions over from the latest check, matched by claim row and receipt
+8b2fb79 | 2026-12-10 22:41:53 +0800 | Wilsoon7721 | fix(claims): require a fresh check after receipts or decisions change
+5b33e1e | 2026-12-10 22:42:10 +0800 | Wilsoon7721 | fix(claims): look exchange rates up in parallel under one deadline
+638e1a1 | 2026-12-10 22:43:00 +0800 | Wilsoon7721 | fix(claims): resume a run after the task bar restores it, once the run has loaded
+7f547b0 | 2026-12-10 22:43:08 +0800 | Wilsoon7721 | fix(claims): leave out receipts whose file name appears twice in one selection
+d529f98 | 2026-12-10 22:43:32 +0800 | Wilsoon7721 | fix(claims): offer a retry for failed uploads before checking without them
+e4bac91 | 2026-12-10 22:57:08 +0800 | Wilsoon7721 | feat: error screens with a retry when a page fails to load
+02025f2 | 2026-12-10 22:57:13 +0800 | Wilsoon7721 | fix(reports): offer a retry when a document can't be drawn
+c8e911d | 2026-12-10 22:57:18 +0800 | Wilsoon7721 | fix(claims): offer a retry when a receipt preview can't be shown
+cde227a | 2026-12-10 22:57:23 +0800 | Wilsoon7721 | fix: say when background tasks can't reach the server
+4f52d89 | 2026-12-10 22:57:28 +0800 | Wilsoon7721 | fix(auth): tell an unreachable invite apart from an invalid one, with a retry
+501841e | 2026-12-10 22:57:32 +0800 | Wilsoon7721 | fix: show when signing out fails
+9425512 | 2026-12-10 23:15:39 +0800 | Wilsoon7721 | style: shorten the section error messages
+36a5b4b | 2026-12-10 23:36:44 +0800 | Wilsoon7721 | fix(claims): lock the run first in every read path, and release it when a read fails
+27fd757 | 2026-12-10 23:36:53 +0800 | Wilsoon7721 | fix(claims): refuse a flag change if someone else changed the flag first
+defd5e4 | 2026-12-10 23:37:18 +0800 | Wilsoon7721 | fix(claims): keep the foreign total and rate date on a missing-rate flag, so a decision lapses when they change
+4ac3e7b | 2026-12-10 23:37:27 +0800 | Wilsoon7721 | fix(claims): pair by attachment name only when it is unique on both sides
+07c85ab | 2026-12-10 23:37:52 +0800 | Wilsoon7721 | fix(claims): save the receipt row before storing its file, so a closed run leaves nothing in S3
+caa278d | 2026-12-10 23:38:48 +0800 | Wilsoon7721 | fix(claims): keep failed uploads across a reload, and ask for those files again to retry
+2895a33 | 2026-12-10 23:39:13 +0800 | Wilsoon7721 | fix(claims): show why a revert failed, with a reload
+eef2baa | 2026-12-10 23:39:42 +0800 | Wilsoon7721 | fix: drop task poll answers from an earlier attempt, and poll one at a time
