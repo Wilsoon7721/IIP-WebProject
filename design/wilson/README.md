@@ -19,6 +19,10 @@ CodeRabbit was run up to 2 - 3 times in order to fix major and any minor issues 
 | [04-expense-claims-hardening.md](04-expense-claims-hardening.md)             | 9e: two rounds of review fixes, mostly concurrency and data integrity                   |
 | [05-error-handling.md](05-error-handling.md)                                 | Error screens with a retry, and recovery for client-side failures                       |
 | [06-schema-and-design-artefacts.md](06-schema-and-design-artefacts.md)       | Checking `schema.sql` against the live database, and the ER diagram                     |
+| [use-cases.md](use-cases.md)                                                 | Actors, a use case diagram, and 25 use cases across access, observability, 9c and 9e     |
+| [api.md](api.md)                                                             | Every API route: permission, request, response and error codes                          |
+| [schema.sql](schema.sql)                                                     | The database schema for every section I own (a copy of `/schema.sql`)                   |
+| [../er-diagram.md](../er-diagram.md)                                         | The ER diagram, generated from `schema.sql`                                             |
 
 ## Tech Stack
 
