@@ -37,3 +37,6 @@ eslint.config.mjs                @Wilsoon7721
 
 # Design artefacts
 /design/wilson/                   @Wilsoon7721
+
+# Delivery Document Extraction & Verification
+/design/grace/                   @Grace-khp

@@ -455,3 +455,126 @@ INSERT INTO claims.gst_rules (claim_code, treatment, note) VALUES
     ('TAXI', 'PARTLY', 'GST may apply to the booking fee but not the fare'),
     ('PUBTPT', 'PARTLY', 'Check whether the operator charged GST')
 ON CONFLICT DO NOTHING;
+
+--- Delivery document extraction and verification (9B)
+
+CREATE SCHEMA IF NOT EXISTS delivery_extraction;
+
+CREATE TYPE delivery_extraction.document_status AS ENUM ('PENDING_EXTRACTION', 'PROCESSING', 'NEEDS_REVIEW', 'PROCESSING_FAILED', 'EXTRACTION_REVIEWED');
+CREATE TYPE delivery_extraction.source_type AS ENUM ('AUTO', 'PRONTO', 'TXT', 'CSV', 'PDF', 'IMAGE');
+CREATE TYPE delivery_extraction.extraction_method AS ENUM ('PRONTO_TEXT', 'CSV', 'PDF_TEXT', 'TEXTRACT', 'MANUAL');
+CREATE TYPE delivery_extraction.attempt_status AS ENUM ('RUNNING', 'SUCCEEDED', 'FAILED');
+CREATE TYPE delivery_extraction.issue_severity AS ENUM ('BLOCKING', 'WARNING', 'INFO');
+CREATE TYPE delivery_extraction.issue_status AS ENUM ('OPEN', 'RESOLVED', 'ACKNOWLEDGED');
+
+CREATE TABLE delivery_extraction.documents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    file_name VARCHAR(255) NOT NULL,
+    content_type VARCHAR(100) NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes BETWEEN 1 AND 10485760),
+    storage_key TEXT NOT NULL UNIQUE,
+    content_sha256 CHAR(64) NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
+    source_type delivery_extraction.source_type NOT NULL DEFAULT 'AUTO',
+    status delivery_extraction.document_status NOT NULL DEFAULT 'PENDING_EXTRACTION',
+    do_number VARCHAR(100),
+    customer_name TEXT,
+    delivery_address TEXT,
+    total_weight NUMERIC(14, 4) CHECK (total_weight >= 0),
+    weight_unit VARCHAR(20),
+    pallet_quantity INTEGER CHECK (pallet_quantity >= 0),
+    delivery_remarks TEXT,
+    is_sd BOOLEAN,
+    uploaded_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    uploaded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMPTZ,
+    CHECK ((status = 'EXTRACTION_REVIEWED') = (reviewed_at IS NOT NULL))
+);
+
+CREATE TABLE delivery_extraction.document_lines (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    document_id UUID NOT NULL REFERENCES delivery_extraction.documents(id) ON DELETE CASCADE,
+    line_no INTEGER NOT NULL CHECK (line_no > 0),
+    product_code VARCHAR(100),
+    description TEXT,
+    unit VARCHAR(30),
+    ordered_quantity NUMERIC(14, 3) CHECK (ordered_quantity >= 0),
+    supplied_quantity NUMERIC(14, 3) CHECK (supplied_quantity >= 0),
+    backorder_quantity NUMERIC(14, 3) CHECK (backorder_quantity >= 0),
+    width_mm NUMERIC(12, 3) CHECK (width_mm > 0),
+    length_mm NUMERIC(12, 3) CHECK (length_mm > 0),
+    gsm NUMERIC(10, 3) CHECK (gsm > 0),
+    location_code VARCHAR(100),
+    is_sd BOOLEAN,
+    UNIQUE (document_id, line_no)
+);
+
+CREATE TABLE delivery_extraction.extraction_attempts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    document_id UUID NOT NULL REFERENCES delivery_extraction.documents(id) ON DELETE CASCADE,
+    attempt_no INTEGER NOT NULL CHECK (attempt_no > 0),
+    method delivery_extraction.extraction_method NOT NULL,
+    status delivery_extraction.attempt_status NOT NULL DEFAULT 'RUNNING',
+    textract_job_id VARCHAR(64),
+    flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    started_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TIMESTAMPTZ,
+    error_code VARCHAR(100),
+    error_message TEXT,
+    confidence NUMERIC(5, 2) CHECK (confidence BETWEEN 0 AND 100),
+    original_reading JSONB CHECK (original_reading IS NULL OR jsonb_typeof(original_reading) = 'object'),
+    provenance JSONB CHECK (provenance IS NULL OR jsonb_typeof(provenance) = 'object'),
+    UNIQUE (document_id, attempt_no),
+    CHECK ((status = 'RUNNING') = (finished_at IS NULL)),
+    CHECK (finished_at IS NULL OR finished_at >= started_at),
+    CHECK (status <> 'FAILED' OR error_code IS NOT NULL),
+    CHECK (method = 'TEXTRACT' OR (textract_job_id IS NULL AND confidence IS NULL))
+);
+
+CREATE TABLE delivery_extraction.issues (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    document_id UUID NOT NULL REFERENCES delivery_extraction.documents(id) ON DELETE CASCADE,
+    attempt_no INTEGER,
+    field_path TEXT NOT NULL,
+    code VARCHAR(100) NOT NULL,
+    severity delivery_extraction.issue_severity NOT NULL,
+    status delivery_extraction.issue_status NOT NULL DEFAULT 'OPEN',
+    source_missing BOOLEAN NOT NULL DEFAULT FALSE,
+    message TEXT NOT NULL,
+    resolution_note TEXT,
+    resolved_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (document_id, attempt_no) REFERENCES delivery_extraction.extraction_attempts(document_id, attempt_no) ON DELETE NO ACTION,
+    CHECK ((status = 'OPEN') = (resolved_at IS NULL)),
+    CHECK (status <> 'ACKNOWLEDGED' OR (source_missing AND severity <> 'BLOCKING' AND NULLIF(btrim(resolution_note), '') IS NOT NULL AND resolution_note IS NOT NULL))
+);
+
+CREATE TABLE delivery_extraction.review_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    document_id UUID NOT NULL REFERENCES delivery_extraction.documents(id) ON DELETE RESTRICT,
+    actor_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    flow_id UUID REFERENCES observatory.flows(id) ON DELETE SET NULL,
+    action VARCHAR(30) NOT NULL CHECK (action IN ('CORRECT_FIELD', 'ACKNOWLEDGE_MISSING', 'VALIDATE', 'SAVE_DRAFT', 'MARK_REVIEWED', 'MANUAL_ENTRY')),
+    field_path TEXT,
+    old_value JSONB,
+    new_value JSONB,
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (action <> 'CORRECT_FIELD' OR field_path IS NOT NULL)
+);
+
+CREATE INDEX idx_delivery_documents_status ON delivery_extraction.documents(status, updated_at DESC);
+CREATE INDEX idx_delivery_documents_do ON delivery_extraction.documents(do_number);
+CREATE INDEX idx_delivery_documents_hash ON delivery_extraction.documents(content_sha256);
+CREATE UNIQUE INDEX idx_delivery_attempt_running ON delivery_extraction.extraction_attempts(document_id) WHERE status = 'RUNNING';
+CREATE UNIQUE INDEX idx_delivery_textract_job ON delivery_extraction.extraction_attempts(textract_job_id) WHERE textract_job_id IS NOT NULL;
+CREATE INDEX idx_delivery_issues_queue ON delivery_extraction.issues(document_id, status, severity);
+CREATE INDEX idx_delivery_review_history ON delivery_extraction.review_events(document_id, created_at DESC);
+
+INSERT INTO auth.permissions (action_name, description) VALUES
+    ('delivery.read', 'View delivery documents and extraction results'),
+    ('delivery.review', 'Upload, extract and review delivery documents')
+ON CONFLICT (action_name) DO NOTHING;

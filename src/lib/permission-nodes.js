@@ -24,7 +24,9 @@ export const PERMISSIONS = {
   'reports.approve': 'Accept exceptions and clear orders for the ERP',
   'claims.read': 'View expense claim runs, flags and receipts',
   'claims.review': 'Start expense claim runs and confirm values read from receipts',
-  'claims.approve': 'Accept claim flags, close runs and edit GST rules'
+  'claims.approve': 'Accept claim flags, close runs and edit GST rules',
+  'delivery.read': 'View delivery documents and extraction results',
+  'delivery.review': 'Upload, extract and review delivery documents'
 };
 
 /** `a.b.*` grants `a.b` and everything under it, and `*` grants every node. */
