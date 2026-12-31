@@ -45,3 +45,30 @@ A failed document may be retried or manually entered, preserving previous attemp
 ## Implementation status
 
 Database foundation and permission registration are in source control. Apply the new DDL to a development database only after coordination. Upload APIs, parsers, OCR, review APIs, UI and integration tests are subsequent milestones.
+
+## B2A upload utility
+
+`src/app/admin/delivery-documents/modules/upload.js` provides two server-side entry points:
+
+- `readUpload(file, requestedSource = 'AUTO')` checks a single browser File's size before reading its bytes.
+- `inspectUpload(fileName, bytes, requestedSource = 'AUTO')` validates downloaded or already buffered bytes.
+
+Success returns `body` (exact original Buffer), `fileName`, `extension`, `contentType`, `sourceType`, `sizeBytes` and `contentSha256` (lowercase hex). Failure returns `{ error: { code, message, status } }` without the bytes. B2B will translate the safe error into an API response.
+
+| Check | Handling |
+| --- | --- |
+| Size | 1–10 MiB, inclusive; larger files return 413 |
+| Extension and content | PDF, PNG, JPG/JPEG, TXT, CSV, PRN, PRONTO; unrecognised formats return 415 |
+| Text | Strict UTF-8, including optional BOM, tabs, CR/LF and form feed; binary, unsupported controls and whitespace-only text are rejected |
+| Source | Auto-detection based on format and Pronto delivery-order labels; compatible manual text override allowed |
+| Duplicate hashing | Exact-byte SHA-256; filenames and claimed MIME do not affect the hash |
+
+Content checks are preliminary (headers/end markers, PNG framing, CSV first record); full decoding, malware scanning and business-field validation are not performed here. Digital-vs-scanned PDF classification is deferred to B3. Non-UTF-8 legacy text needs explicit encoding support if actual client samples require it.
+
+Run the synthetic unit tests with:
+
+```bash
+node --test src/app/admin/delivery-documents/modules/upload.test.js
+```
+
+B2A tests passed locally (38 cases); the shared linter/formatter passed for the new JavaScript files using the repository's locked dependencies. B2B must integrate the secure upload/retrieval API and database duplicate lookup; a hash alone does not perform a database lookup or prevent duplicates. No cloud service or live database was accessed.

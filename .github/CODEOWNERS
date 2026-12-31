@@ -39,4 +39,5 @@ eslint.config.mjs                @Wilsoon7721
 /design/wilson/                   @Wilsoon7721
 
 # Delivery Document Extraction & Verification
-/design/grace/                   @Grace-khp
+/src/app/admin/delivery-documents/ @Grace-khp
+/design/grace/                    @Grace-khp
