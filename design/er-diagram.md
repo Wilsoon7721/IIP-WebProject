@@ -406,3 +406,110 @@ erDiagram
   auth_users |o--o{ claims_gst_rules : "updated_by"
   auth_users |o--o{ claims_settings : "updated_by"
 ```
+
+## delivery_extraction
+
+```mermaid
+erDiagram
+  delivery_extraction_documents["delivery_extraction.documents"] {
+    uuid id PK
+    varchar file_name
+    varchar content_type
+    integer size_bytes
+    text storage_key UK
+    char content_sha256
+    source_type source_type
+    document_status status
+    varchar do_number
+    text customer_name
+    text delivery_address
+    numeric total_weight
+    varchar weight_unit
+    integer pallet_quantity
+    text delivery_remarks
+    boolean is_sd
+    uuid uploaded_by FK
+    timestamptz uploaded_at
+    timestamptz updated_at
+    uuid reviewed_by FK
+    timestamptz reviewed_at
+  }
+  delivery_extraction_document_lines["delivery_extraction.document_lines"] {
+    uuid id PK
+    uuid document_id FK
+    integer line_no
+    varchar product_code
+    text description
+    varchar unit
+    numeric ordered_quantity
+    numeric supplied_quantity
+    numeric backorder_quantity
+    numeric width_mm
+    numeric length_mm
+    numeric gsm
+    varchar location_code
+    boolean is_sd
+  }
+  delivery_extraction_extraction_attempts["delivery_extraction.extraction_attempts"] {
+    uuid id PK
+    uuid document_id FK, UK
+    integer attempt_no
+    extraction_method method
+    attempt_status status
+    varchar textract_job_id UK
+    uuid flow_id FK
+    uuid started_by FK
+    timestamptz started_at
+    timestamptz finished_at
+    varchar error_code
+    text error_message
+    numeric confidence
+    jsonb original_reading
+    jsonb provenance
+  }
+  delivery_extraction_issues["delivery_extraction.issues"] {
+    uuid id PK
+    uuid document_id FK
+    integer attempt_no FK
+    text field_path
+    varchar code
+    issue_severity severity
+    issue_status status
+    boolean source_missing
+    text message
+    text resolution_note
+    uuid resolved_by FK
+    timestamptz resolved_at
+    timestamptz created_at
+  }
+  delivery_extraction_review_events["delivery_extraction.review_events"] {
+    uuid id PK
+    uuid document_id FK
+    uuid actor_id FK
+    uuid flow_id FK
+    varchar action
+    text field_path
+    jsonb old_value
+    jsonb new_value
+    text note
+    timestamptz created_at
+  }
+  auth_users["auth.users"] {
+    uuid id PK
+  }
+  observatory_flows["observatory.flows"] {
+    uuid id PK
+  }
+  auth_users |o--o{ delivery_extraction_documents : "uploaded_by"
+  auth_users |o--o{ delivery_extraction_documents : "reviewed_by"
+  delivery_extraction_documents ||--o{ delivery_extraction_document_lines : "document_id"
+  delivery_extraction_documents ||--o| delivery_extraction_extraction_attempts : "document_id"
+  observatory_flows |o--o{ delivery_extraction_extraction_attempts : "flow_id"
+  auth_users |o--o{ delivery_extraction_extraction_attempts : "started_by"
+  delivery_extraction_documents ||--o{ delivery_extraction_issues : "document_id"
+  auth_users |o--o{ delivery_extraction_issues : "resolved_by"
+  delivery_extraction_extraction_attempts |o--o{ delivery_extraction_issues : "document_id, attempt_no"
+  delivery_extraction_documents ||--o{ delivery_extraction_review_events : "document_id"
+  auth_users |o--o{ delivery_extraction_review_events : "actor_id"
+  observatory_flows |o--o{ delivery_extraction_review_events : "flow_id"
+```
